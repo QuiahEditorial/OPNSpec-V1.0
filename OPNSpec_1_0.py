@@ -1,4 +1,4 @@
-# Interfaz V1.1
+# Interfaz V1.5
 
 import tkinter as tk
 import threading
