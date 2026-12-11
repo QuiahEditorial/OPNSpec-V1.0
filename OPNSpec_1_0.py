@@ -107,7 +107,7 @@ sistema = " Sistema"
 #tipo = "_"
 xlim_var = [None, None]   # [xmin, xmax]
 ylim_var = [None, None]   # [ymin, ymax]
-fijar_ejes_var = tk.BooleanVar(value=False)
+#fijar_ejes_var = tk.BooleanVar(value=False)
 
 kernel_conv_var = tk.StringVar(value="1, 2, 1")   # 👈 valor por defecto
 
@@ -1254,7 +1254,7 @@ def _sincronizar_entries(x0, x1, y0, y1):
 
     xlim_var[0], xlim_var[1] = x0, x1
     ylim_var[0], ylim_var[1] = y0, y1
-    fijar_ejes_var.set(True)
+#    fijar_ejes_var.set(True)
 
 def _on_press(event):
     """Inicia el arrastre solo con botón izquierdo sobre el eje."""
@@ -1312,7 +1312,7 @@ def _autoscale_ejes():
     ax.relim()
     ax.autoscale()
     canvas.draw_idle()
-
+    _tomar_vista_actual()
 
 def _reset_zoom():
     """Vuelve a la vista completa (equivalente a autoscale pero sin tocar los Entry)."""
@@ -1329,7 +1329,7 @@ def _tomar_vista_actual():
         entry.insert(0, f"{val:.4g}")
     # y de una vez los guarda como límites fijos
     _aplicar_limites()
-    fijar_ejes_var.set(True)
+    #fijar_ejes_var.set(True)
 
 
     # ── Sincronizar con los Entry ──────────────────────
@@ -1347,8 +1347,19 @@ def _set_entry(entry, val):
     ylim_var[0], ylim_var[1] = ny0, ny1
 
     # ── Marcar como "fijar al replotear" ──────────────
-    fijar_ejes_var.set(True)
-    
+    #fijar_ejes_var.set(True)
+
+def _tomar_vista_actual():
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    for entry, val in zip((ent_xmin, ent_xmax, ent_ymin, ent_ymax),
+                          (x0, x1, y0, y1)):
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{val:.4g}")
+    # y de una vez los guarda como límites fijos
+    _aplicar_limites()
+   # fijar_ejes_var.set(True)
+
 def replot():
     ax.clear()
     
@@ -1418,11 +1429,11 @@ def replot():
 
     ax.grid(True, linestyle="--", alpha=0.5)
 
-    if fijar_ejes_var.get():
-        if xlim_var[0] is not None and xlim_var[1] is not None:
-            ax.set_xlim(xlim_var[0], xlim_var[1])
-        if ylim_var[0] is not None and ylim_var[1] is not None:
-            ax.set_ylim(ylim_var[0], ylim_var[1])
+#    if fijar_ejes_var.get():
+#        if xlim_var[0] is not None and xlim_var[1] is not None:
+#            ax.set_xlim(xlim_var[0], xlim_var[1])
+#        if ylim_var[0] is not None and ylim_var[1] is not None:
+#            ax.set_ylim(ylim_var[0], ylim_var[1])
     
     canvas.draw_idle()
     
@@ -5194,11 +5205,11 @@ tk.Button(frame_limites, text=" 🚗 ", command=_autoscale_ejes,
           bg="#95a5a6", fg="white", font=("Arial", 10, "bold"),
           padx=8).pack(side="left", padx=2)
 
-tk.Checkbutton(frame_limites, text="🔒",
-               variable=fijar_ejes_var, bg="#333333", fg="white",
-               selectcolor="#555555", activebackground="#333333",
-               activeforeground="white", font=("Arial", 9)
-               ).pack(side="left", padx=(12, 2))
+#tk.Checkbutton(frame_limites, text="🔒",
+#               variable=fijar_ejes_var, bg="#333333", fg="white",
+#               selectcolor="#555555", activebackground="#333333",
+#               activeforeground="white", font=("Arial", 9)
+#               ).pack(side="left", padx=(12, 2))
 
 #tk.Button(frame_limites, text="📋 Tomar vista", command=_tomar_vista_actual,
 #          bg="#9b59b6", fg="white", font=("Arial", 9, "bold"),
