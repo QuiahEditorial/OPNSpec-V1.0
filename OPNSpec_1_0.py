@@ -88,8 +88,8 @@ tipo_tests = [
     "Benford: 2do dígito (0–9)",
     "Benford: dos dígitos (10–99)",
 ]
-filtros = [" Filtro", "Mediana", "Media", "Mínimos", "Máximos", "Volatilidad", "Suma móvil", "Savitzky-Golay", "Convolución"]
-Sistemas = [" Sistema", "Termómetro", "Espectrómetro" ]
+filtros = [" Filtro", "Mediana", "Media", "Mínimos", "Máximos", "Volatilidad", "Suma móvil", "Savitzky-Golay", "Convolución", "Deconvolución Gaussiana"]
+Sistemas = [" Sistema", "Termómetro", "Espectrómetro", "Horno" ]
 curva_ajuste = None
 tipo_test = ""
 alpha_var = tk.DoubleVar(value=0.05)
@@ -97,14 +97,23 @@ alpha_var = tk.DoubleVar(value=0.05)
 #log = lg.resize((24, 24), Image.Resampling.LANCZOS)
 #logo = ImageTk.PhotoImage()
 fnt = ("Arial", 10)
-Ve = 3.3
+Ve = 3.292
 Vs = 0
 hay_cambios_sin_guardar = False
 _escribiendo_programaticamente = False
 titulo_grafico_var = tk.StringVar(value="")
 bins_hist_var = tk.IntVar(value=25)
 sistema = " Sistema"
-tipo = "_"
+#tipo = "_"
+xlim_var = [None, None]   # [xmin, xmax]
+ylim_var = [None, None]   # [ymin, ymax]
+fijar_ejes_var = tk.BooleanVar(value=False)
+
+kernel_conv_var = tk.StringVar(value="1, 2, 1")   # 👈 valor por defecto
+
+gauss_n_var = tk.IntVar(value=2)          # número de gaussianas
+gauss_filas = []                          # lista de (varA, varMu, varSigma) — se reconstruye
+
 # ======================================================================================== guardadr cambios
 
 def _actualizar_titulo():
@@ -811,14 +820,27 @@ def toggle_grabacion():
         replot()
         sndcmd(f"INTERVAL:{intervalo}")
         sndcmd(f"PROMEDIO:{prom}")
-
-        if sistema == "Termómetro" and termo_tipo_var.get() == "Tipo_K":
+ 
+        if sistema == " Sistema":
+            sndcmd("START")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "NTC":
+            sndcmd("IICSTART")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "PT100":
+            sndcmd("IICSTART")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "Tipo_K":
             sndcmd("TKSTART")
         else:
             sndcmd("START") 
         btn_play.config(text="⏹ Alto", bg="#d74c3c", activebackground="#c0392b" )
         btn_playa.config(state="disabled")
+
     else:
+        if sistema == " Sistema":
+            sndcmd("STOP")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "NTC":
+            sndcmd("IICSTOP")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "PT100":
+            sndcmd("IICSTOP")
         if sistema == "Termómetro" and termo_tipo_var.get() == "Tipo_K":
             sndcmd("TKSTOP")
         else:
@@ -829,8 +851,8 @@ def toggle_grabacion():
 def cmd_single_rec():
     global grabando, sistema
     grabando = True 
-
     sistema = str(cmb_sistm.get())
+
     if grabando:
         try:
             prom = int(spn_prom.get())
@@ -856,8 +878,13 @@ def cmd_single_rec():
         replot()
 
         sndcmd(f"PROMEDIO:{prom}")
-        if sistema == "Termómetro" and termo_tipo_var.get() == "Tipo_K": 
+
+        if sistema == " Sistema":
+            sndcmd("SINGLE")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "Tipo_K": 
             sndcmd("SINGLETK")
+        elif sistema == "Termómetro" and termo_tipo_var.get() == "PT100": 
+            sndcmd("SINGLEIIC")
         else:
             sndcmd("SINGLE")
         grabando = not grabando
@@ -917,8 +944,9 @@ def procesar_linea(linea):
 
 def _transformar_lectura(Vs):
     sistema = cmb_sistm.get()
-    tip = termo_tipo_var.get()
-    if sistema == "Termómetro" and termo_tipo_var.get() == "NTC":
+    if sistema == " Sistema":
+        return Vs
+    elif sistema == "Termómetro" and termo_tipo_var.get() == "NTC":
         try:
             A = float(ntc_A.get())
             B = float(ntc_B.get())
@@ -926,10 +954,8 @@ def _transformar_lectura(Vs):
             R1 = float(ntc_R1.get())
         except (ValueError, tk.TclError, AttributeError):
             return Vs
-
         if A == 0 and B == 0 and C == 0:
             return Vs
-
         T = v_to_temp_ntc(Vs, A, B, C, R1, Ve)
         return T if T is not None else Vs
     elif sistema == "Termómetro" and termo_tipo_var.get() == "PT100":
@@ -942,9 +968,7 @@ def _transformar_lectura(Vs):
         T = v_to_temp_tipok(Vs)
         return T if T is not None else Vs
     else:
-        return Vs
-#    return Vs
-
+        return Vs    
 
 def v_to_temp_ntc(Vs, A, B, C, ntc_R1, Ve):
     # Verifica que Vs esté dentro del rango válido del divisor de tensión
@@ -971,24 +995,21 @@ def v_to_temp_ntc(Vs, A, B, C, ntc_R1, Ve):
     return T_C
 
 def v_to_temp_pt100(Vs, R1pt100_str, Ve):
-    # Verifica que Vs esté dentro del rango válido del divisor de tensión
     if Vs <= 0 or Vs >= Ve:
         return None
-    # Calcula la resistencia del PT100 (ajusta según si el NTC va a GND o a Ve)
     R1 = float(R1pt100_str.get().replace(",", "."))
     D1 =float(Dpt100_str.get().replace(",", "."))
-    R_pt100 = (R1 * Vs) / (Ve - Vs) + D1
-    if R_pt100 <= 0:
-        return None
-    T_C = (0.001178 * R_pt100**2) + (2.314297 * R_pt100) -243.386346;    
-    if T_C < -100 or T_C > 500:
-        return None
+    R_pt100 = ( (R1 * Vs) / (Ve - Vs) ) + D1         # Delta es la resistencia de los cables influyente a esta escala
+    T_C = (0.001178 * R_pt100**2) + (2.314297 * R_pt100) -243.386346
     return T_C
+    
+    
+
 
 def v_to_temp_tipok(Vs):
     T_C = Vs * 0.25
     return T_C
-    
+
 # ======================================================================================== donar
 
 def mostrar_qr(contenido, titulo="Código QR"):
@@ -1116,6 +1137,7 @@ def cmd_abrir_espectro():
     graficar_espectro_cargado()
     lbl_archivo_actual.config(text= nombre, font=("Arial",8))
     messagebox.showinfo("Éxito", f"Archivo '{nombre}' cargado.")
+    _tomar_vista_actual()
 
 def leer_espectro(ruta):
     comentarios = []
@@ -1152,6 +1174,181 @@ def graficar_espectro_cargado():
 
 # ======================================================================================== replot
 
+def _aplicar_limites():
+    """Lee los Entry y aplica xlim/ylim al eje actual."""
+    def _leer(entry):
+        txt = entry.get().strip().replace(",", ".")
+        if not txt:
+            return None
+        try:
+            return float(txt)
+        except ValueError:
+            return None
+
+    xmin = _leer(ent_xmin)
+    xmax = _leer(ent_xmax)
+    ymin = _leer(ent_ymin)
+    ymax = _leer(ent_ymax)
+
+    # Validar coherencia
+    if xmin is not None and xmax is not None and xmin >= xmax:
+        messagebox.showwarning("Límites", "xmin debe ser menor que xmax.")
+        return
+    if ymin is not None and ymax is not None and ymin >= ymax:
+        messagebox.showwarning("Límites", "ymin debe ser menor que ymax.")
+        return
+
+    xlim_var[0], xlim_var[1] = xmin, xmax
+    ylim_var[0], ylim_var[1] = ymin, ymax
+
+    if xmin is not None and xmax is not None:
+        ax.set_xlim(xmin, xmax)
+    if ymin is not None and ymax is not None:
+        ax.set_ylim(ymin, ymax)
+
+    canvas.draw_idle()
+
+_drag = {
+    "activo": False,
+    "x0": None,        # x de datos al presionar
+    "y0": None,        # y de datos al presionar
+    "xlim": None,      # (xmin, xmax) al presionar
+    "ylim": None,      # (ymin, ymax) al presionar
+}
+
+def _on_scroll(event):
+    if event.inaxes != ax:
+        return
+
+    if event.button in ("up", 4):
+        factor = 0.9
+    elif event.button in ("down", 5):
+        factor = 1.1
+    else:
+        return
+
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    xc, yc = event.xdata, event.ydata
+
+    nx0 = xc + (x0 - xc) * factor
+    nx1 = xc + (x1 - xc) * factor
+    ny0 = yc + (y0 - yc) * factor
+    ny1 = yc + (y1 - yc) * factor
+
+    ax.set_xlim(nx0, nx1)
+    ax.set_ylim(ny0, ny1)
+    _sincronizar_entries(nx0, nx1, ny0, ny1)
+    canvas.draw_idle()
+
+def _sincronizar_entries(x0, x1, y0, y1):
+    """Escribe límites en los Entry, guarda en variables y fija ejes."""
+    def _set(entry, val):
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{val:.4g}")
+
+    _set(ent_xmin, x0)
+    _set(ent_xmax, x1)
+    _set(ent_ymin, y0)
+    _set(ent_ymax, y1)
+
+    xlim_var[0], xlim_var[1] = x0, x1
+    ylim_var[0], ylim_var[1] = y0, y1
+    fijar_ejes_var.set(True)
+
+def _on_press(event):
+    """Inicia el arrastre solo con botón izquierdo sobre el eje."""
+    if event.inaxes != ax or event.button != 1:
+        return
+    _drag["activo"] = True
+    _drag["x0"] = event.xdata
+    _drag["y0"] = event.ydata
+    _drag["xlim"] = ax.get_xlim()
+    _drag["ylim"] = ax.get_ylim()
+    # Cambia el cursor para indicar que se puede arrastrar
+    canvas.get_tk_widget().config(cursor="fleur")
+
+
+def _on_drag(event):
+    """Desplaza los ejes según el arrastre, en coordenadas de datos."""
+    if not _drag["activo"] or event.inaxes != ax:
+        return
+    if event.xdata is None or event.ydata is None:
+        return
+
+    # Desplazamiento en coordenadas de datos
+    dx = event.xdata - _drag["x0"]
+    dy = event.ydata - _drag["y0"]
+
+    x0, x1 = _drag["xlim"]
+    y0, y1 = _drag["ylim"]
+
+    # Al arrastrar a la derecha, el contenido se mueve a la derecha
+    # → los límites se mueven a la izquierda
+    nx0, nx1 = x0 - dx, x1 - dx
+    ny0, ny1 = y0 - dy, y1 - dy
+
+    ax.set_xlim(nx0, nx1)
+    ax.set_ylim(ny0, ny1)
+    _sincronizar_entries(nx0, nx1, ny0, ny1)
+    canvas.draw_idle()
+
+def _on_release(event):
+    """Termina el arrastre."""
+    if not _drag["activo"]:
+        return
+    _drag["activo"] = False
+    _drag["x0"] = _drag["y0"] = None
+    _drag["xlim"] = _drag["ylim"] = None
+    canvas.get_tk_widget().config(cursor="")
+
+    
+def _autoscale_ejes():
+    """Restaura el autoscaling y limpia los Entry."""
+    xlim_var[0] = xlim_var[1] = None
+    ylim_var[0] = ylim_var[1] = None
+    for e in (ent_xmin, ent_xmax, ent_ymin, ent_ymax):
+        e.delete(0, tk.END)
+    ax.relim()
+    ax.autoscale()
+    canvas.draw_idle()
+
+
+def _reset_zoom():
+    """Vuelve a la vista completa (equivalente a autoscale pero sin tocar los Entry)."""
+    ax.relim()
+    ax.autoscale()
+    canvas.draw_idle()
+
+def _tomar_vista_actual():
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    for entry, val in zip((ent_xmin, ent_xmax, ent_ymin, ent_ymax),
+                          (x0, x1, y0, y1)):
+        entry.delete(0, tk.END)
+        entry.insert(0, f"{val:.4g}")
+    # y de una vez los guarda como límites fijos
+    _aplicar_limites()
+    fijar_ejes_var.set(True)
+
+
+    # ── Sincronizar con los Entry ──────────────────────
+def _set_entry(entry, val):
+    entry.delete(0, tk.END)
+    entry.insert(0, f"{val:.4g}")   # 4 cifras significativas
+
+    _set_entry(ent_xmin, nx0)
+    _set_entry(ent_xmax, nx1)
+    _set_entry(ent_ymin, ny0)
+    _set_entry(ent_ymax, ny1)
+
+    # ── Guardar en las variables globales ─────────────
+    xlim_var[0], xlim_var[1] = nx0, nx1
+    ylim_var[0], ylim_var[1] = ny0, ny1
+
+    # ── Marcar como "fijar al replotear" ──────────────
+    fijar_ejes_var.set(True)
+    
 def replot():
     ax.clear()
     
@@ -1220,15 +1417,28 @@ def replot():
         ax.set_title("Observaciones")
 
     ax.grid(True, linestyle="--", alpha=0.5)
+
+    if fijar_ejes_var.get():
+        if xlim_var[0] is not None and xlim_var[1] is not None:
+            ax.set_xlim(xlim_var[0], xlim_var[1])
+        if ylim_var[0] is not None and ylim_var[1] is not None:
+            ax.set_ylim(ylim_var[0], ylim_var[1])
     
     canvas.draw_idle()
     
-# ======================================================================================== limpiar
+# ================================================================================================================== limpiar
 
-def cmd_limpiar():
+def _cmd_limpiar_aux():
+    hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas)
+    curva_ajuste = None 
+    curvas_cargadas = []
+    curvas_suavizadas = []
+    curvas_testeadas = []
+    curvas_editadas = []
+    
+def cmd_limpiar_todo():
     global datos_x, datos_y, datos_x_orig, datos_y_orig, archivo_actual, curvas_cargadas, curvas_suavizadas, curva_ajuste, curvas_testeadas, curvas_editadas
     hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas)
-
     if hay_datos:
         confirmar = messagebox.askyesno("Limpiar", "¿ Limpiar todo ?\n\n",
             icon=messagebox.WARNING, default=messagebox.NO)
@@ -1251,25 +1461,61 @@ def cmd_limpiar():
     _marcar_guardado()
     replot()
 
+
 def cmd_limpiar_plot():
+    ax.clear()
     global datos_x, datos_y, datos_x_orig, datos_y_orig, archivo_actual, curvas_cargadas, curvas_suavizadas, curva_ajuste, curvas_testeadas, curvas_editadas
     hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas)
-
-    ax.clear()
-
-    archivo_actual = None
+    
     curva_ajuste = None 
-    datos_x, datos_y = [], []
-    lbl_archivo_actual.config(text=" 📂 ", font=("Arial", 10, "bold"))
     curvas_cargadas = []
     curvas_suavizadas = []
     curvas_testeadas = []
     curvas_editadas = []
-    tipo_grafico = "line"
-
     ax.grid(True, linestyle="--", alpha=0.5)
     canvas.draw_idle()
     return
+
+def cmd_quitar_datos():
+    hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas)
+    if hay_datos:
+        confirmar = messagebox.askyesno("Limpiar", "¿ Limpiar datos ?\n\n",
+            icon=messagebox.WARNING, default=messagebox.NO)
+        if not confirmar:
+            return
+        casilla_datos.delete("1.0", tk.END)
+
+def cmd_quitar_ultimo_suavizado():
+    eliminada = curvas_suavizadas.pop()
+    replot()
+    messagebox.showinfo("Listo", f"Se quitó: {eliminada['nombre']}")
+
+def cmd_quitar_editado():
+    if not curvas_editadas:
+        return
+    eliminada = curvas_editadas.pop()
+    replot()
+
+def cmd_quitar_test():
+    global curvas_testeadas
+    if not curvas_testeadas:
+        return
+    eliminada = curvas_testeadas.pop()
+    replot()
+    messagebox.showinfo("Listo", f"Se quitó la curva testeada: {eliminada['nombre']}")
+
+def cmd_quitar_coment():
+    casilla_comnt.delete("1.0", tk.END)
+    
+def cmd_quitar_ajuste():
+    global curva_ajuste
+    if curva_ajuste is None:
+        return
+    tipo_eliminado = curva_ajuste["tipo"]
+    curva_ajuste = None
+    cmb_ajuste.set("Ninguno")
+    replot()
+    messagebox.showinfo("Listo", f"Se quitó el ajuste: {tipo_eliminado}")
     
 # ======================================================================================== funciones filtros
 
@@ -1363,9 +1609,9 @@ def aplicar():
         nombre = f"Suma móvil (w={w})"
 
     elif filtro == "Convolución":
-        kernel, modo = _pedir_kernel_convolucion()
+        kernel, modo = _leer_kernel_de_entry()
         if kernel is None:
-            return  # usuario canceló
+            return  # entrada inválida
 
         y_arr = np.asarray(datos_y_orig, dtype=float)
         x_arr = np.asarray(datos_x_orig, dtype=float)
@@ -1377,7 +1623,6 @@ def aplicar():
                 x_out = x_arr
                 y_out = y_conv
             elif modo == "valid":
-                # 'valid' produce len(y_arr) - len(kernel) + 1 puntos
                 x_out = x_arr[:len(y_conv)]
                 y_out = y_conv
             else:  # full
@@ -1415,6 +1660,64 @@ def aplicar():
         replot()
         _marcar_cambio()
         return
+
+    elif filtro == "Deconvolución Gaussiana":
+        n_comp, semillas = _leer_gaussianas_de_filas()
+        if semillas is None:
+            return
+
+        x_arr = np.asarray(datos_x_orig, dtype=float)
+        y_arr = np.asarray(datos_y_orig, dtype=float)
+
+        componentes, y_total, info = _ajustar_gaussianas(x_arr, y_arr, semillas)
+        if componentes is None:
+            messagebox.showerror("Error", f"Deconvolución falló:\n{info}")
+            return
+
+        # --- Curva total ajustada ---
+        color = PALETA[len(curvas_suavizadas) % len(PALETA)]
+        curvas_suavizadas.append({
+            "nombre": f"Deconv. total (N={n_comp}, R²={info['r2']:.4f})",
+            "x": x_arr.tolist(),
+            "y": y_total.tolist(),
+            "color": color,
+            "params": {
+                "N": n_comp,
+                "R2": info["r2"],
+                "RMSE": info["rmse"],
+                "componentes": componentes,
+            },
+            "metodo": "deconvolución",
+        })
+
+        # --- Componentes individuales ---
+        for i, c in enumerate(componentes):
+            y_i = c["A"] * np.exp(-((x_arr - c["mu"]) ** 2) /
+                                  (2.0 * c["sigma"] ** 2))
+            color_i = PALETA[len(curvas_suavizadas) % len(PALETA)]
+            curvas_suavizadas.append({
+                "nombre": f"  G{i+1} (μ={c['mu']:.4g}, σ={c['sigma']:.4g})",
+                "x": x_arr.tolist(),
+                "y": y_i.tolist(),
+                "color": color_i,
+                "params": {"A": c["A"], "mu": c["mu"], "sigma": c["sigma"]},
+                "metodo": "deconvolución-componente",
+            })
+
+        # --- Comentario ---
+        lineas = [f"\n# 🔬 Deconvolución Gaussiana (N={n_comp})",
+                  f"#   R² = {info['r2']:.6f}   RMSE = {info['rmse']:.6g}"]
+        for i, c in enumerate(componentes):
+            lineas.append(
+                f"#   G{i+1}: A = {c['A']:.6g} ± {c['A_err']:.3g}, "
+                f"μ = {c['mu']:.6g} ± {c['mu_err']:.3g}, "
+                f"σ = {c['sigma']:.6g} ± {c['sigma_err']:.3g}"
+            )
+        _insertar_comentario("\n".join(lineas) + "\n")
+
+        replot()
+        _marcar_cambio()
+        return
     
     else:
         messagebox.showinfo("Aviso", "Selecciona un filtro válido.")
@@ -1422,71 +1725,35 @@ def aplicar():
 
     color = PALETA[len(curvas_suavizadas) % len(PALETA)]
     curvas_suavizadas.append({"nombre": nombre, "x": list(datos_x_orig), "y": list(y_suavizado), "color": color, "params": params})
-    cmd_mostrar_plot()
     replot()
 
-def _pedir_kernel_convolucion():
-    """Diálogo modal para pedir el kernel y el modo.
-    Devuelve (kernel: np.array, modo: str) o (None, None) si cancela."""
-    dlg = tk.Toplevel(root)
-    dlg.title("Convolución — kernel")
-    dlg.transient(root)
-    dlg.grab_set()
-    dlg.resizable(False, False)
+def _leer_kernel_de_entry():
+    texto = kernel_conv_var.get().strip()
+    if not texto:
+        messagebox.showwarning("Aviso", "Escribe el kernel, p. ej.: 1, 2, 3, 2, 1")
+        return None, None
+    try:
+        partes = texto.replace(";", ",").replace(" ", ",").split(",")
+        kernel = np.array([float(p) for p in partes if p.strip() != ""], dtype=float)
+        if kernel.size == 0:
+            raise ValueError("kernel vacío")
+    except Exception as e:
+        messagebox.showerror("Error", f"Kernel inválido:\n{e}")
+        return None, None
 
-    tk.Label(dlg, text="Kernel (lista de números):",
-             font=fnt).pack(padx=12, pady=(12, 2))
-    var = tk.StringVar(value="[1, 2, 3, 2, 1]")
-    entry = tk.Entry(dlg, textvariable=var, font=("Courier", 11),
-                     width=32, justify="center")
-    entry.pack(padx=12, pady=4)
-    entry.focus_set()
-    entry.select_range(0, tk.END)
+    # 👇 NORMALIZACIÓN: suma de coeficientes = 1
+    suma = float(np.sum(kernel))
+    if abs(suma) < 1e-12:
+        messagebox.showerror(
+            "Error",
+            "La suma de los coeficientes del kernel es 0.\n"
+            "No se puede normalizar (el resultado sería todo ceros)."
+        )
+        return None, None
+    kernel = kernel / suma
 
-    tk.Label(dlg, text="Modo:", font=fnt).pack(padx=12, pady=(8, 2))
-    cmb_modo = ttk.Combobox(dlg, values=["same", "full", "valid"],
-                            state="readonly", width=10)
-    cmb_modo.set("same")
-    cmb_modo.pack(padx=12, pady=4)
-
-    normalizar_var = tk.BooleanVar(value=True)
-    tk.Checkbutton(dlg, text="Normalizar kernel (suma = 1)",
-                   variable=normalizar_var, font=("Arial", 9)
-                   ).pack(padx=12, pady=(4, 0))
-
-    tk.Label(dlg,
-             text="same  → igual longitud que los datos\n"
-                  "full  → N + K - 1 puntos\n"
-                  "valid → N - K + 1 puntos",
-             font=("Arial", 8), justify="left", fg="#666"
-             ).pack(padx=12, pady=(0, 8))
-
-    resultado = {"kernel": None, "modo": "same"}
-
-    def _ok(event=None):
-        k = _parsear_kernel(var.get())
-        if k is None or len(k) == 0:
-            return
-        if normalizar_var.get():
-            s = k.sum()
-            if s != 0:
-                k = k / s
-        resultado["kernel"] = k
-        resultado["modo"] = cmb_modo.get()   # ← se lee ANTES de destruir
-        dlg.destroy()
-
-    def _cancel():
-        dlg.destroy()
-
-    fr = tk.Frame(dlg)
-    fr.pack(padx=12, pady=(0, 12))
-    tk.Button(fr, text="Aceptar",  width=10, command=_ok).pack(side="left", padx=4)
-    tk.Button(fr, text="Cancelar", width=10, command=_cancel).pack(side="left", padx=4)
-
-    dlg.bind("<Return>", _ok)
-    dlg.bind("<Escape>", lambda e: _cancel())
-    root.wait_window(dlg)
-    return resultado["kernel"], resultado["modo"]
+    modo = "same"
+    return kernel, modo
 
 def _parsear_kernel(texto):
     """
@@ -1679,24 +1946,6 @@ def _guardar_una_por_archivo():
         messagebox.showinfo("Éxito", f"{guardados} archivo(s) guardado(s) en:\n{carpeta}")
     except Exception as e:
         messagebox.showerror("Error", f"No se pudo guardar:\n{e}")
-
-def cmd_quitar_ultimo_suavizado():
-    if not curvas_suavizadas:
-        messagebox.showinfo("Aviso", "No hay curvas suavizadas que quitar.")
-        return
-    eliminada = curvas_suavizadas.pop()
-    replot()
-    messagebox.showinfo("Listo", f"Se quitó: {eliminada['nombre']}")
-
-    tamano_fuente_comnt = 11
-
-def cmd_quitar_editado():
-    if not curvas_editadas:
-        return
-    eliminada = curvas_editadas.pop()
-    replot()
-
-    tamano_fuente_comnt = 11
 
 def aumentar_fuente():
     global tamano_fuente_comnt
@@ -1919,17 +2168,6 @@ def ajustar_curva():
     except Exception as e:
         messagebox.showerror("Error", f"No se pudo ajustar la curva:\n{e}")
 
-def cmd_quitar_ajuste():
-    global curva_ajuste
-    if curva_ajuste is None:
-        messagebox.showinfo("Aviso", "No hay curva de ajuste que quitar.")
-        return
-    tipo_eliminado = curva_ajuste["tipo"]
-    curva_ajuste = None
-    cmb_ajuste.set("Ninguno")
-    replot()
-    messagebox.showinfo("Listo", f"Se quitó el ajuste: {tipo_eliminado}")
-
 # ======================================================================================== Funciónes
 
 def cmd_genfnc():
@@ -1948,7 +2186,6 @@ def cmd_genfnc():
         return
     if frq == 0:
         cmb_onda.set(" Función")
-    print(f"GENFNC:{frm},{frq}")
     sndcmd(f"GENFNC:{frm},{frq}")
 
 # ======================================================================================== plott his
@@ -2007,7 +2244,6 @@ def cmd_graficar_desde_casilla():
     _marcar_cambio()
     replot()
     messagebox.showinfo("Listo", f"Curva '{nombre}' graficada con {len(datos)} puntos.")
-    cmd_mostrar_plot()
 
 def cmd_xpotTeX():
     casilla_comnt.insert(tk.END, TeXa + casilla_datos.get("1.0", tk.END).strip() + TeXb)
@@ -3530,15 +3766,6 @@ def _posthoc_dunn(grupos_validos, alpha=0.05, correccion="fdr_bh"):
     for pr in pares:
         pr["sig"] = pr["p_ajustado"] < alpha
     return pares
-    
-def cmd_quitar_test():
-    global curvas_testeadas
-    if not curvas_testeadas:
-        messagebox.showinfo("Aviso", "No hay curvas de test que quitar.")
-        return
-    eliminada = curvas_testeadas.pop()
-    replot()
-    messagebox.showinfo("Listo", f"Se quitó la curva testeada: {eliminada['nombre']}")
 
 # ======================================================================================== 
 
@@ -3669,18 +3896,6 @@ def _graficar_benford(etiquetas, freq_obs, freq_esp, modo):
     ax.legend(loc="upper right", fontsize=8)
 
     canvas.draw_idle()
-
-def cmd_quitar_coment():
-    casilla_comnt.delete("1.0", tk.END)
-
-def cmd_quitar_datos():
-    hay_datos = (datos_x or datos_y)
-    if hay_datos:
-        confirmar = messagebox.askyesno("Limpiar", "¿ Limpiar datos ?\n\n",
-            icon=messagebox.WARNING, default=messagebox.NO)
-        if not confirmar:
-            return
-        casilla_datos.delete("1.0", tk.END)
     
 def _actualizar_mnu_guardar():
     estado_datos = "normal" if casilla_datos.get("1.0", tk.END).strip() else "disabled"
@@ -3976,6 +4191,8 @@ def _al_cambiar_sistema(event=None):
         _construir_ui_termometro(frm_dinamico)
     elif sistema == "Espectrómetro":
         _construir_ui_spec(frm_dinamico)
+    elif sistema == "Horno":
+        _construir_ui_horno(frm_dinamico)
     # "Sistema" → no hace nada (frm_dinamico queda vacío)
     cmb_sistm.bind("<<ComboboxSelected>>", _al_cambiar_sistema)
 
@@ -3983,23 +4200,20 @@ def _limpiar_contenedor(cont):
     for w in cont.winfo_children():
         w.destroy()
 
-termo_tipo_var      = tk.StringVar(value="NTC")
-termo_T0_var        = tk.DoubleVar(value=25.0)      # °C de referencia
-termo_B_var         = tk.DoubleVar(value=3950.0)    # coeficiente β (NTC)
-ntc_A         = tk.DoubleVar(value=0.0)       # Steinhart-Hart A
-ntc_B       = tk.DoubleVar(value=0.0)       # Steinhart-Hart B
-ntc_C       = tk.DoubleVar(value=0.0)       # Steinhart-Hart C
-ntc_R1   = tk.DoubleVar(value=10000.0)   # Ω medida
+spec_tipo_var  = tk.StringVar(value="Monocromador")
+termo_tipo_var = tk.StringVar(value="NTC")
+horno_tipo_var = tk.StringVar(value="Plástico")
 
-spec_tipo_var      = tk.StringVar(value="Monocromador")
+termo_T0_var   = tk.DoubleVar(value=25.0)      # °C de referencia
+termo_B_var    = tk.DoubleVar(value=3950.0)    # coeficiente β (NTC)
+ntc_A          = tk.DoubleVar(value=0.0)       # Steinhart-Hart A
+ntc_B          = tk.DoubleVar(value=0.0)       # Steinhart-Hart B
+ntc_C          = tk.DoubleVar(value=0.0)       # Steinhart-Hart C
+ntc_R1         = tk.DoubleVar(value=10000.0)   # Ω medida
 
-# ---------- Termómetro ----------
-
-termo_A_str  = tk.StringVar(value="0.0")
-termo_B_str  = tk.StringVar(value="0.0")
-termo_C_str  = tk.StringVar(value="0.0")
-
-# --- Calibración Steinhart-Hart por 3 puntos (ingresados por el usuario) ---
+termo_A_str    = tk.StringVar(value="0.0")
+termo_B_str    = tk.StringVar(value="0.0")
+termo_C_str    = tk.StringVar(value="0.0")
 termo_cal_T1_str = tk.StringVar(value="0.0")      # °C
 termo_cal_R1_str = tk.StringVar(value="27250")    # Ω
 termo_cal_T2_str = tk.StringVar(value="36.6")     # °C
@@ -4007,15 +4221,19 @@ termo_cal_R2_str = tk.StringVar(value="6540")     # Ω
 termo_cal_T3_str = tk.StringVar(value="93.8")    # °C (editable: ebullición local)
 termo_cal_R3_str = tk.StringVar(value="1140")     # Ω
 
-# Estado: ¿están visibles las casillas de calibración?
 termo_cal_visible = False
 
 R1pt100_str = tk.StringVar(value="0.0")
 Dpt100_str  = tk.StringVar(value="0.0")
 
+horno_A_str = tk.StringVar(value="0.0")
+horno_B_str = tk.StringVar(value="0.0")
+horno_C_str = tk.StringVar(value="0.0")
+horno_D_str = tk.StringVar(value="0.0")
+horno_E_str = tk.StringVar(value="0.0")
+
 def _construir_ui_termometro(cont): 
     tipos = ["NTC", "PT100", "Tipo_K"]
-#    ttk.Label(cont, text="Tipo:", font=fnt).pack(side="left", padx=(4, 1))
     cmb_tipo = ttk.Combobox(cont, values=tipos, state="readonly", font=fnt, width=10, textvariable=termo_tipo_var)
     cmb_tipo.pack(side="left", padx=(1, 6))
     cmb_tipo.bind("<<ComboboxSelected>>", lambda e: _al_cambiar_tipo_termo(cont, cmb_tipo.get()))
@@ -4026,7 +4244,6 @@ def _construir_ui_termometro(cont):
 
 def _construir_ui_spec(cont):
     tipos = ["Monocromador", "SSD Lineal"]
-#    ttk.Label(cont, text="Tipo:", font=fnt).pack(side="left", padx=(4, 1))
     cmb_tipo = ttk.Combobox(cont, values=tipos, state="readonly", font=fnt, width=14, textvariable=spec_tipo_var)
     cmb_tipo.pack(side="left", padx=(1, 6))
     cmb_tipo.bind("<<ComboboxSelected>>", lambda e: _al_cambiar_tipo_spec(cont, cmb_tipo.get()))
@@ -4034,6 +4251,16 @@ def _construir_ui_spec(cont):
     sub = ttk.Frame(cont)
     sub.pack(side="left", fill="x", expand=True)
     _construir_controles_spec(sub, cmb_tipo.get())
+
+def _construir_ui_horno(cont):
+    tipos = ["Pan", "Mufla", "Plástico"]
+    cmb_tipo = ttk.Combobox(cont, values=tipos, state="readonly", font=fnt, width=14, textvariable=horno_tipo_var)
+    cmb_tipo.pack(side="left", padx=(1, 6))
+    cmb_tipo.bind("<<ComboboxSelected>>", lambda e: _al_cambiar_tipo_horno(cont, cmb_tipo.get()))
+
+    sub = ttk.Frame(cont)
+    sub.pack(side="left", fill="x", expand=True)
+    _construir_controles_horno(sub, cmb_tipo.get())
 
 def _al_cambiar_tipo_termo(cont, tipo):
     _limpiar_contenedor(cont)
@@ -4043,6 +4270,10 @@ def _al_cambiar_tipo_spec(cont, tipo):
     _limpiar_contenedor(cont)
     _construir_ui_spec(cont)
 
+def _al_cambiar_tipo_horno(cont, tipo):
+    _limpiar_contenedor(cont)
+    _construir_ui_horno(cont)
+    
 def _construir_controles_termo(cont, tipo):
     if tipo == "NTC":
         ttk.Label(cont, text="A:", font=fnt).pack(side="left", padx=(4, 1))
@@ -4101,19 +4332,35 @@ def _construir_controles_spec(cont, tipo):
         
         btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
         btn_aplicar.pack(side="left", padx=(4, 6))
-        
-#        btn_SH = tk.Button(cont, text="Calculadora S-H", font=fnt, command=_prnt_aviso)
-#        btn_SH.pack(side="left", padx=(4, 6))
-        # Contenedor persistente para las casillas de calibración (se muestra/oculta)
-        global frm_cal_ntc
+
         frm_cal_ntc = ttk.Frame(cont)
         frm_cal_ntc.pack(side="left", padx=(6, 4))
-
+ 
     elif tipo in ("SSD lineal"):
         print("-")
 
     else:
         ttk.Label(cont, text="Selecciona un tipo", font=fnt).pack(side="left", padx=(4, 6))
+
+def _construir_controles_horno(cont, tipo):
+    if tipo == "Plástico":
+        ttk.Label(cont, text="Temp. inicial : ", font=fnt).pack(side="left", padx=(4, 1))
+        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_A_str).pack(side="left", padx=(0, 4))
+
+        ttk.Label(cont, text="Temp. Objetivo : ", font=fnt).pack(side="left", padx=(4, 1))
+        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_B_str).pack(side="left", padx=(0, 4))        
+
+        ttk.Label(cont, text="Tiempo de rampa : ", font=fnt).pack(side="left", padx=(4, 1))
+        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_C_str).pack(side="left", padx=(0, 4))
+        
+        ttk.Label(cont, text="Tiempo de ciclo : ", font=fnt).pack(side="left", padx=(4, 1))
+        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_D_str).pack(side="left", padx=(0, 4))
+
+        ttk.Label(cont, text="Max Potencia PWM : ", font=fnt).pack(side="left", padx=(4, 1))
+        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_E_str).pack(side="left", padx=(0, 4))
+
+        btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
+        btn_aplicar.pack(side="left", padx=(4, 6))
 
 def _aplicar_coeficientes_sh():
     try:
@@ -4153,47 +4400,6 @@ def _aplicar_max6675():
     casilla_comnt.insert(tk.END, f"# {sistema} {tipo}\n")
     casilla_comnt.see(tk.END)
     
-def _prnt_aviso():
-    global termo_cal_visible
-    if termo_cal_visible:
-        _limpiar_contenedor(frm_cal_ntc)
-        termo_cal_visible = False
-        return
-    _construir_casillas_NTC(frm_cal_ntc)
-    termo_cal_visible = True
-    aviso = (
-        "\n# ═══════════════════════════════════════════\n"
-        "# 🌡️ CALIBRACIÓN STEINHART-HART\n"
-        "#\n"
-        "# 1) PUNTO 0 °C (hielo fundente)\n"
-        "#    • Usa hielo picado + agua destilada, en equilibrio.\n"
-        "#    • Sumerge el termistor SIN tocar paredes del recipiente.\n"
-        "#    • Espera ~2 min a que el sensor se estabilice.\n"
-        "#\n"
-        "# 2) PUNTO CORPORAL (~36.6 °C)\n"
-        "#    • Es una referencia APROXIMADA, no un punto fijo\n"
-        "#      termodinámico. Varía entre individuos (±0.3 °C).\n"
-        "#    • Mide en axila o boca, con el sensor en contacto\n"
-        "#      térmico estable durante al menos 1 min.\n"
-        "#\n"
-        "# 3) PUNTO DE EBULLICIÓN LOCAL\n"
-        "#    • Depende de la PRESIÓN ATMOSFÉRICA de tu zona.\n"
-        "#    • A nivel del mar (~101 kPa): ~100.0 °C\n"
-        "#    • CDMX (~78 kPa, 2240 m): ~92.5 °C\n"
-        "#    • Ajusta T₃ al valor real de tu altitud.\n"
-        "#    • El termistor NO debe tocar el fondo del recipiente.\n"
-        "#\n"
-        "# 4) PRECAUCIONES GENERALES\n"
-        "#    • Usa el MISMO multímetro para las 3 R.\n"
-        "#    • Evita autocalentamiento (corriente de excitación baja).\n"
-        "#    • Anota la presión atmosférica del día.\n"
-        "#    • Repite la calibración si cambias de sensor.\n"
-        "# ═══════════════════════════════════════════\n"
-    )
-    casilla_comnt.insert(tk.END, aviso)
-    casilla_comnt.see(tk.END)
-
-
 def _construir_casillas_NTC(cont):
     ttk.Label(cont, text="T (°C)", font=("Arial", 9, "bold")).grid(row=1, column=0, padx=(4, 2), pady=(0, 1))
 
@@ -4292,25 +4498,56 @@ def _calcular_ABC():
     casilla_comnt.see(tk.END)
     messagebox.showinfo("Listo", "Coeficientes Steinhart-Hart aplicados."
                        )
-    
-
-
-def _construir_ui_horno(cont):
-    ttk.Label(cont, text="Horno — pendiente", font=fnt).pack(side="left", padx=(4, 6))
-
-def _construir_ui_espectrometro(cont):
-    ttk.Label(cont, text="Espectrómetro — pendiente", font=fnt).pack(side="left", padx=(4, 6))
+def _prnt_aviso():
+    global termo_cal_visible
+    if termo_cal_visible:
+        _limpiar_contenedor(frm_cal_ntc)
+        termo_cal_visible = False
+        return
+    _construir_casillas_NTC(frm_cal_ntc)
+    termo_cal_visible = True
+    aviso = (
+        "\n# ═══════════════════════════════════════════\n"
+        "# 🌡️ CALIBRACIÓN STEINHART-HART\n"
+        "#\n"
+        "# 1) PUNTO 0 °C (hielo fundente)\n"
+        "#    • Usa hielo picado + agua destilada, en equilibrio.\n"
+        "#    • Sumerge el termistor SIN tocar paredes del recipiente.\n"
+        "#    • Espera ~2 min a que el sensor se estabilice.\n"
+        "#\n"
+        "# 2) PUNTO CORPORAL (~36.6 °C)\n"
+        "#    • Es una referencia APROXIMADA, no un punto fijo\n"
+        "#      termodinámico. Varía entre individuos (±0.3 °C).\n"
+        "#    • Mide en axila o boca, con el sensor en contacto\n"
+        "#      térmico estable durante al menos 1 min.\n"
+        "#\n"
+        "# 3) PUNTO DE EBULLICIÓN LOCAL\n"
+        "#    • Depende de la PRESIÓN ATMOSFÉRICA de tu zona.\n"
+        "#    • A nivel del mar (~101 kPa): ~100.0 °C\n"
+        "#    • CDMX (~78 kPa, 2240 m): ~92.5 °C\n"
+        "#    • Ajusta T₃ al valor real de tu altitud.\n"
+        "#    • El termistor NO debe tocar el fondo del recipiente.\n"
+        "#\n"
+        "# 4) PRECAUCIONES GENERALES\n"
+        "#    • Usa el MISMO multímetro para las 3 R.\n"
+        "#    • Evita autocalentamiento (corriente de excitación baja).\n"
+        "#    • Anota la presión atmosférica del día.\n"
+        "#    • Repite la calibración si cambias de sensor.\n"
+        "# ═══════════════════════════════════════════\n"
+    )
+    casilla_comnt.insert(tk.END, aviso)
+    casilla_comnt.see(tk.END)
 
 # ======================================================================================================================= layout
 
 frm_ports = ttk.LabelFrame(root, text=" Serial")
-frm_ports.pack(fill="x", padx=(4,4), pady=(4, 2))
+frm_ports.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
 
 frm_parms = ttk.LabelFrame(root, text=" Parámetros")
-frm_parms.pack(fill="x", padx=(4,4), pady=(2,2))
+frm_parms.pack(fill="x", side="top", padx=(4,4), pady=(2,2))
 
 main = tk.Frame(root, bg="#333333")
-main.pack(fill="both", expand=True, padx=(2,2), pady=(2,2))
+main.pack(fill="both", side="top", expand=True, padx=(2,2), pady=(2,2))
 
 frm_botns = ttk.LabelFrame(main, width=150, text=" Control")
 frm_botns.pack(side="left", fill="y", expand=False, padx=(2,2), pady=(2,2))
@@ -4318,12 +4555,12 @@ frm_botns.pack(side="left", fill="y", expand=False, padx=(2,2), pady=(2,2))
 frm_plots = ttk.LabelFrame(main, text=" Plots")
 frm_plots.pack(side="left", fill="both", expand=True, padx=(4,4), pady=(2,2))
 
-frm_montr = ttk.LabelFrame(main, width=250)
+frm_montr = ttk.LabelFrame(main, width=250, text="Monitor")
 frm_montr.pack(side="left", fill="y", padx=(2, 4), pady=(2,2))
 frm_montr.pack_propagate(False)
 
 frm_sistm = ttk.LabelFrame(root, text=" Sistema")
-frm_sistm.pack(fill="x", padx=(4,4), pady=(4, 2))
+frm_sistm.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
 
 # ===============================================================
 
@@ -4513,12 +4750,6 @@ tk.Label(frm_parms, text="Hz.", font=fnt).pack(side="left", padx=(2,4))
 btn_onda = tk.Button(frm_parms, text="🎵 ", width=2, anchor="w", font=("Arial", 12), command=cmd_genfnc)                                 #        🎵
 btn_onda.pack(side="left", fill="x", padx=(5,1), pady=(1,1))
 
-btn_mas = tk.Button(frm_parms, text="A+", command=aumentar_fuente, width=4, height=1)
-btn_mas.pack(pady=(4, 4), padx=(5,5), side="right")
-
-btn_menos = tk.Button(frm_parms, text="A-", command=disminuir_fuente, width=4, height=1)
-btn_menos.pack(pady=(4, 4), padx=(5,5), side="right")
-
 # ================================================================================================================================================ botones medición 📏
 
 frm_playa = tk.Frame(frm_btncmd, width=10)
@@ -4572,7 +4803,7 @@ def _al_cambiar_tiplot(event=None):
     else:
         frm_bins.pack_forget() 
 
-cmb_tiplot = ttk.Combobox(frm_playd, values= [nombre for nombre, _ in tipos_grafico], width=10, state="readonly", font=fnt)
+cmb_tiplot = ttk.Combobox(frm_playd, values= [nombre for nombre, _ in tipos_grafico], width=11, state="readonly", font=fnt)
 cmb_tiplot.set(" Línea")
 cmb_tiplot.pack(side="left",  padx=(1,1), pady=5)
 cmb_tiplot.bind("<<ComboboxSelected>>", _al_cambiar_tiplot)
@@ -4592,12 +4823,142 @@ spn_bins.pack(side="left", padx=(0, 4))
 
 # ================================================================================================================================================ botones filtro
 
+def _ajustar_gaussianas(x_arr, y_arr, semillas):
+    """
+    Ajusta N gaussianas a (x_arr, y_arr) partiendo de semillas.
+    Devuelve (lista_componentes, y_total_ajustada, info).
+    Cada componente = (A, mu, sigma).
+    """
+    from scipy.optimize import curve_fit
+
+    x_arr = np.asarray(x_arr, dtype=float)
+    y_arr = np.asarray(y_arr, dtype=float)
+
+    def modelo(x, *p):
+        # p = [A1, mu1, sig1, A2, mu2, sig2, ...]
+        y = np.zeros_like(x, dtype=float)
+        for i in range(0, len(p), 3):
+            A, mu, sig = p[i], p[i+1], p[i+2]
+            sig = max(abs(sig), 1e-12)
+            y += A * np.exp(-((x - mu) ** 2) / (2.0 * sig ** 2))
+        return y
+
+    p0 = []
+    for (A, mu, sig) in semillas:
+        p0.extend([A, mu, sig])
+    p0 = np.asarray(p0, dtype=float)
+
+    # Límites: amplitud libre (puede ser negativa por si el usuario lo necesita),
+    # sigma > 0, mu libre.
+    lower, upper = [], []
+    for (A, mu, sig) in semillas:
+        lower.extend([-np.inf, -np.inf, 1e-12])
+        upper.extend([ np.inf,  np.inf, np.inf])
+    bounds = (np.array(lower), np.array(upper))
+
+    # Estimar ruido para pesar (opcional pero recomendable)
+    resid0 = y_arr - modelo(x_arr, *p0)
+    sigma_y = np.std(resid0) if np.std(resid0) > 0 else 1.0
+
+    try:
+        popt, pcov = curve_fit(
+            modelo, x_arr, y_arr, p0=p0,
+            bounds=bounds,
+            sigma=np.full_like(y_arr, sigma_y),
+            absolute_sigma=False,
+            maxfev=20000,
+        )
+    except Exception as e:
+        return None, None, f"El ajuste falló: {e}"
+
+    perr = np.sqrt(np.diag(pcov)) if pcov is not None else np.zeros_like(popt)
+    componentes = []
+    for i in range(0, len(popt), 3):
+        componentes.append({
+            "A": float(popt[i]),
+            "mu": float(popt[i+1]),
+            "sigma": float(abs(popt[i+2])),
+            "A_err": float(perr[i]),
+            "mu_err": float(perr[i+1]),
+            "sigma_err": float(perr[i+2]),
+        })
+
+    y_total = modelo(x_arr, *popt)
+    resid = y_arr - y_total
+    ss_res = float(np.sum(resid ** 2))
+    ss_tot = float(np.sum((y_arr - y_arr.mean()) ** 2)) or 1.0
+    r2 = 1.0 - ss_res / ss_tot
+    rmse = float(np.sqrt(ss_res / len(y_arr)))
+
+    info = {"r2": r2, "rmse": rmse, "ss_res": ss_res}
+    return componentes, y_total, info
+
+def _al_cambiar_filtro(event=None):
+    seleccion = cmb_filtros.get()
+
+    # Convolución
+    if seleccion == "Convolución":
+        frm_kernel.pack(side="top", after=frm_winb)
+    else:
+        frm_kernel.pack_forget()
+
+    # Deconvolución gaussiana
+    if seleccion == "Deconvolución Gaussiana":
+        # Si no hay filas aún (o los datos cambiaron), las creamos
+        if not gauss_filas:
+            _crear_filas_gauss()
+        frm_gauss.pack(side="top", after=frm_winb)
+    else:
+        frm_gauss.pack_forget()
+
+def _al_cambiar_filtro(event=None):
+    seleccion = cmb_filtros.get()
+
+    # Convolución
+    if seleccion == "Convolución":
+        frm_kernel.pack(side="top", after=frm_winb)
+    else:
+        frm_kernel.pack_forget()
+
+    # Deconvolución gaussiana
+    if seleccion == "Deconvolución Gaussiana":
+        # Si no hay filas aún (o los datos cambiaron), las creamos
+        if not gauss_filas:
+            _crear_filas_gauss()
+        frm_gauss.pack(side="top", after=frm_winb)
+    else:
+        frm_gauss.pack_forget()
+
+def _leer_gaussianas_de_filas():
+    """
+    Lee las filas A/μ/σ del panel. Devuelve (n, semillas) o (None, None).
+    """
+    if not gauss_filas:
+        messagebox.showwarning("Aviso", "No hay gaussianas configuradas.")
+        return None, None
+
+    semillas = []
+    try:
+        for i, (va, vmu, vsig) in enumerate(gauss_filas, start=1):
+            A = float(va.get())
+            mu = float(vmu.get())
+            sig = float(vsig.get())
+            if sig <= 0:
+                raise ValueError(f"G{i}: σ debe ser > 0 (es {sig}).")
+            semillas.append((A, mu, sig))
+    except Exception as e:
+        messagebox.showerror("Error", f"Parámetros inválidos:\n{e}")
+        return None, None
+
+    return len(semillas), semillas
+
 frm_ftr = tk.Frame(frm_file, width=10)
 frm_ftr.pack(side="top")
 
 cmb_filtros = ttk.Combobox(frm_ftr, values=filtros, width=10, state="readonly", font=fnt)
 cmb_filtros.set(" Filtro")
 cmb_filtros.pack(side="left", padx=(5,1), pady=(1,1) )
+cmb_filtros.bind("<<ComboboxSelected>>", _al_cambiar_filtro)
 
 btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=3, font=fnt, command=aplicar, state="normal") #activebackground="white", 
 btn_apfiltro.pack(padx=(5,1), pady=(1,1), side="right")
@@ -4618,9 +4979,84 @@ tk.Label(frm_winb, text=" Orden:", width=10, font=fnt, anchor="w").pack(side="le
 spn_orden = tk.Spinbox(frm_winb, from_=1, to=5, increment=1, width=4, font=fnt, justify="right", textvariable=orden_var)
 spn_orden.pack(side="right", padx=(5, 1), pady=(1,1))
 
+frm_kernel = tk.Frame(frm_file, width=10)
+tk.Label(frm_kernel, text=" Kernel:", width=8, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1, 1))
+
+ent_kernel = tk.Entry(frm_kernel, textvariable=kernel_conv_var, width=8, font=fnt, justify="left")
+ent_kernel.pack(side="top", padx=(5, 1), pady=(1, 1), fill="x")
+
+modo_conv_var = tk.StringVar(value="same")
+
+cmb_modo = ttk.Combobox(frm_kernel, values=["same", "valid", "full"], width=6, font=fnt, state="readonly", textvariable=modo_conv_var)
+cmb_modo.pack(side="top", padx=(2, 1), pady=(1, 1))
+
+# --- Contenedor principal de la deconvolución gaussiana ---
+frm_gauss = tk.Frame(frm_file, width=10)
+# ⚠️ NO se empaqueta aquí; se muestra/oculta dinámicamente.
+
+# Fila superior: nº de gaussianas
+frm_gauss_n = tk.Frame(frm_gauss)
+frm_gauss_n.pack(side="top", fill="x")
+
+tk.Label(frm_gauss_n, text=" Gaussianas:", width=11, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1, 1))
+
+spn_gauss_n = tk.Spinbox(frm_gauss_n, from_=1, to=8, increment=1, width=4,
+                          font=fnt, justify="right", textvariable=gauss_n_var,
+                          command=lambda: _crear_filas_gauss())
+spn_gauss_n.pack(side="right", padx=(5, 1), pady=(1, 1))
+
+# Contenedor dinámico de filas (A, μ, σ) — una por gaussiana
+frm_gauss_filas = tk.Frame(frm_gauss)
+frm_gauss_filas.pack(side="top", fill="x")
+
+
+def _crear_filas_gauss():
+    """Reconstruye las filas A/μ/σ según gauss_n_var."""
+    for w in frm_gauss_filas.winfo_children():
+        w.destroy()
+    gauss_filas.clear()
+
+    # Rango de datos para proponer valores por defecto razonables
+    try:
+        x_arr = np.asarray(datos_x_orig, dtype=float)
+        y_arr = np.asarray(datos_y_orig, dtype=float)
+        xmin, xmax = float(x_arr.min()), float(x_arr.max())
+        ymax = float(y_arr.max()) if y_arr.size else 1.0
+        xspan = max(xmax - xmin, 1e-9)
+    except Exception:
+        xmin, xmax, ymax, xspan = 0.0, 1.0, 1.0, 1.0
+
+    n = max(1, int(gauss_n_var.get()))
+    for i in range(n):
+        frm = tk.Frame(frm_gauss_filas)
+        frm.pack(side="top", fill="x", pady=1)
+
+        tk.Label(frm, text=f"G{i+1}", font=fnt, width=3, anchor="w").pack(side="left")
+
+        # A
+        tk.Label(frm, text="A:", font=fnt).pack(side="left")
+        va = tk.DoubleVar(value=ymax / n)
+        tk.Entry(frm, textvariable=va, width=7, font=fnt,
+                 justify="right").pack(side="left", padx=(0, 4))
+
+        # μ
+        tk.Label(frm, text="μ:", font=fnt).pack(side="left")
+        vmu = tk.DoubleVar(value=xmin + xspan * (i + 0.5) / n)
+        tk.Entry(frm, textvariable=vmu, width=7, font=fnt,
+                 justify="right").pack(side="left", padx=(0, 4))
+
+        # σ
+        tk.Label(frm, text="σ:", font=fnt).pack(side="left")
+        vsig = tk.DoubleVar(value=xspan / (4 * n))
+        tk.Entry(frm, textvariable=vsig, width=7, font=fnt,
+                 justify="right").pack(side="left")
+
+        gauss_filas.append((va, vmu, vsig))
+
+
 # ================================================================================================================================================ botones stats
 
-btn_stats = tk.Button(frm_stats, text=" Estimar ", width=15, anchor="c", font=fnt, command=cmd_estadisticos)
+btn_stats = tk.Button(frm_stats, text=" Estimar ", width=15, anchor="e", font=fnt, command=cmd_estadisticos)
 btn_stats.pack(padx=(1,1), pady=(2,2), side="top")
 
 # ================================================================================================================================================ botones ajuste ⚙️
@@ -4632,7 +5068,7 @@ cmb_ajuste = ttk.Combobox(frm_adj, values=tipo_ajuste, state="readonly", width=1
 cmb_ajuste.set(" Ajuste ")
 cmb_ajuste.pack(side="left", padx=(1,1))
  
-btn_ajustar = tk.Button(frm_adj, text="🚀", width=3, anchor="e", font=fnt, command=ajustar_curva)
+btn_ajustar = tk.Button(frm_adj, text=" 🚀 ", width=3, anchor="e", font=fnt, command=ajustar_curva)
 btn_ajustar.pack(side="right", padx=(1,1), pady=(1,1))
 
 # ================================================================================================================================================ botones limpiar 🧹
@@ -4640,7 +5076,7 @@ btn_ajustar.pack(side="right", padx=(1,1), pady=(1,1))
 frm_cln = tk.Frame(frm_clean, width=16)
 frm_cln.pack(side="top")
 
-btn_eliminar = tk.Menubutton(frm_cln, text=" Limpiar", width=16, anchor="c", font=fnt, relief="raised")
+btn_eliminar = tk.Menubutton(frm_cln, text=" Limpiar", width=16, anchor="e", font=fnt, relief="raised")
 btn_eliminar.pack(fill="x", padx=(5,1), pady=(4, 4))
 
 mnu_eliminar = tk.Menu(btn_eliminar, tearoff=0)
@@ -4653,7 +5089,7 @@ mnu_eliminar.add_command(label="Limpiar comentarios", command=cmd_quitar_coment)
 mnu_eliminar.add_command(label="Borrar editado", command=cmd_quitar_editado)
 mnu_eliminar.add_command(label="Limpiar datos", command=cmd_quitar_datos)
 mnu_eliminar.add_command(label="Limpiar Plot", command=cmd_limpiar_plot)
-mnu_eliminar.add_command(label="Limpiar todo", command=cmd_limpiar)
+mnu_eliminar.add_command(label="Limpiar todo", command=cmd_limpiar_todo)
 
 # ================================================================================================================================================ botones tests
 
@@ -4667,9 +5103,9 @@ cmb_tests.pack(side="top", padx=(1, 1))
 frm_tsta = tk.Frame(frm_tests, width=16)
 frm_tsta.pack(side="top")
 
-tk.Label(frm_tsta, text="α:", width=3, font=fnt, anchor="w").pack(side="left", padx=(1, 1))
+tk.Label(frm_tsta, text="α:", width=3, font=fnt, anchor="w").pack(side="left", padx=(1, 0))
 
-cmb_alpha = ttk.Combobox(frm_tsta, state="readonly", width=4, values=["0.01", "0.05", "0.10"], font=fnt)
+cmb_alpha = ttk.Combobox(frm_tsta, state="readonly", width=6, values=["0.01", "0.05", "0.10"], font=fnt)
 cmb_alpha.set("0.05")
 cmb_alpha.pack(side="left", padx=(1, 1))
 
@@ -4680,8 +5116,8 @@ def _sync_alpha(event=None):
         pass
 cmb_alpha.bind("<<ComboboxSelected>>", _sync_alpha)
 
-btn_test = tk.Button(frm_tsta, text="🚀", width=3, anchor="c", font=fnt, command=cmd_tst)
-btn_test.pack(side="right", padx=(1, 1), pady=(2, 2))
+btn_test = tk.Button(frm_tsta, text=" 🚀 ", width=3, anchor="c", font=fnt, command=cmd_tst)
+btn_test.pack(side="right", padx=(1, 1), pady=(1,1))
 
 # ======================================================================================== plot
 
@@ -4725,6 +5161,49 @@ ax.grid(True, linestyle="--", alpha=0.9, linewidth=1.5)
 canvas = FigureCanvasTkAgg(fig, master=frm_plots)
 canvas.get_tk_widget().pack(fill="both", expand=True, padx=(0,0), pady=(0,0))
 
+# ── Barra de límites de ejes ────────────────────────────────
+frame_limites = tk.Frame(frm_plots, bg="#333333")
+frame_limites.pack(side="bottom", fill="x", padx=5, pady=(2, 4))
+
+def _lbl(parent, texto):
+    return tk.Label(parent, text=texto, bg="#333333", fg="white",
+                    font=("Arial", 9))
+
+# X
+_lbl(frame_limites, "X:").pack(side="left", padx=(6, 2))
+ent_xmin = tk.Entry(frame_limites, width=8, font=("Arial", 9))
+ent_xmin.pack(side="left", padx=1)
+_lbl(frame_limites, "→").pack(side="left", padx=1)
+ent_xmax = tk.Entry(frame_limites, width=8, font=("Arial", 9))
+ent_xmax.pack(side="left", padx=1)
+
+# Y
+_lbl(frame_limites, "  Y:").pack(side="left", padx=(12, 2))
+ent_ymin = tk.Entry(frame_limites, width=8, font=("Arial", 9))
+ent_ymin.pack(side="left", padx=1)
+_lbl(frame_limites, "→").pack(side="left", padx=1)
+ent_ymax = tk.Entry(frame_limites, width=8, font=("Arial", 9))
+ent_ymax.pack(side="left", padx=1)
+
+# Botones
+tk.Button(frame_limites, text=" 🚀 ", command=_aplicar_limites,
+          bg="#3498db", fg="white", font=("Arial", 10, "bold"),
+          padx=8).pack(side="left", padx=(2, 2))
+
+tk.Button(frame_limites, text=" 🚗 ", command=_autoscale_ejes,
+          bg="#95a5a6", fg="white", font=("Arial", 10, "bold"),
+          padx=8).pack(side="left", padx=2)
+
+tk.Checkbutton(frame_limites, text="🔒",
+               variable=fijar_ejes_var, bg="#333333", fg="white",
+               selectcolor="#555555", activebackground="#333333",
+               activeforeground="white", font=("Arial", 9)
+               ).pack(side="left", padx=(12, 2))
+
+#tk.Button(frame_limites, text="📋 Tomar vista", command=_tomar_vista_actual,
+#          bg="#9b59b6", fg="white", font=("Arial", 9, "bold"),
+#          padx=8).pack(side="left", padx=2)
+
 # ======================================================================================== monitor
 
 scroll_comnt = tk.Scrollbar(frm_coment)
@@ -4752,10 +5231,10 @@ btn_TeX.pack(side="left", padx=(1,1), pady=(1,1))
 btn_fx = tk.Button(frm_btndts, text=" Plt f(x) ", width=5, anchor="c", font=("Arial", 10), command=cmd_graficar_expresion)
 btn_fx.pack(side="left", padx=(1, 1), pady=(1, 1))
 
-btn_b = tk.Button(frm_btndts, text=" b ", width=4, anchor="c", font=fnt)
+btn_b = tk.Button(frm_btndts, text="A+", width=4, anchor="c", font=fnt, command=aumentar_fuente)
 btn_b.pack(side="left", padx=(1,1), pady=(1,1))
 
-btn_c = tk.Button(frm_btndts, text=" c ", width=4, anchor="c", font=fnt)
+btn_c = tk.Button(frm_btndts, text="A-", width=4, anchor="c", font=fnt, command=disminuir_fuente)
 btn_c.pack(side="left", padx=(1,1), pady=(1,1))
 
 # ======================================================================================== sistemas
@@ -4779,6 +5258,11 @@ root.bind("<Control-s>", lambda e: cmd_guardar())
 root.protocol("WM_DELETE_WINDOW", _al_cerrar_ventana)
 casilla_comnt.bind("<<Modified>>", lambda e: _al_modificar_casilla(e, casilla_comnt))
 casilla_datos.bind("<<Modified>>", lambda e: _al_modificar_casilla(e, casilla_datos))
+canvas.mpl_connect("scroll_event", _on_scroll)
+canvas.mpl_connect("button_press_event", _on_press)
+canvas.mpl_connect("motion_notify_event", _on_drag)
+canvas.mpl_connect("button_release_event", _on_release)
+
 #entry_titulo.bind("<Return>", _aplicar_titulo)
 #entry_titulo.bind("<FocusOut>", _aplicar_titulo)
 
