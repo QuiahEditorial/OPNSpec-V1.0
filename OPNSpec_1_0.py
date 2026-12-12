@@ -90,7 +90,23 @@ tipo_tests = [
 ]
 filtros = [" Filtro", "Mediana", "Media", "Mínimos", "Máximos", "Volatilidad", "Suma móvil", "Savitzky-Golay", "Convolución", "Deconvolución Gaussiana"]
 Sistemas = [" Sistema", "Termómetro", "Espectrómetro", "Horno" ]
+tipos_regresion = [
+    "Lineal (OLS)",
+    "Múltiple (OLS)",
+    "Ridge (L2)",
+    "Lasso (L1)",
+    "Elastic Net",
+    "Polinomial",
+    "Robusta (Huber)",
+    "Robusta (RANSAC)",
+    "Logística",
+    "Stepwise",
+    "Bayesiana",
+]
 curva_ajuste = None
+curva_regresion = None   # resultado del último método de regresión
+grado_reg_var = tk.IntVar(value=1)
+alpha_reg_var = tk.DoubleVar(value=1.0)
 tipo_test = ""
 alpha_var = tk.DoubleVar(value=0.05)
 #lg = Image.open("Quiah.png")
@@ -1402,6 +1418,10 @@ def replot():
     if curva_ajuste:
         ax.plot(curva_ajuste["x"], curva_ajuste["y"], color="#e74c3c", linewidth=0.75, linestyle="-", alpha=0.75,
                 label=f"Ajuste: {curva_ajuste['tipo']} (R²={curva_ajuste['r_squared']:.3f})")
+    if curva_regresion:
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#e67e22", linewidth=2.0, linestyle="--",
+                label=curva_regresion["tipo"])
     
     if tipo_grafico == "hist":
         ax.set_xlabel("Voltaje (V)")
@@ -2179,6 +2199,489 @@ def ajustar_curva():
     except Exception as e:
         messagebox.showerror("Error", f"No se pudo ajustar la curva:\n{e}")
 
+# ============================================================
+#  REGRESIÓN LINEAL — Etapa 1: OLS simple con estadísticos
+#  (usa scipy.stats, sin dependencias nuevas)
+# ============================================================
+def aplicar_regresion():
+    """Despachador de métodos de regresión. Escribe en casilla_comnt."""
+    metodo = cmb_reg.get().strip()
+    if metodo in ("", "Método"):
+        return
+    if not datos_x_orig or not datos_y_orig:
+        messagebox.showwarning("Aviso", "Carga datos primero")
+        return
+
+    x = np.asarray(datos_x_orig, dtype=float)
+    y = np.asarray(datos_y_orig, dtype=float)
+
+    try:
+        if   metodo == "Lineal (OLS)":       reg_ols(x, y)
+        elif metodo == "Múltiple (OLS)":     _reg_no_impl(metodo)
+        elif metodo == "Ridge (L2)":         reg_ridge(x, y)
+        elif metodo == "Lasso (L1)":         reg_lasso(x, y)
+        elif metodo == "Elastic Net":        reg_elastic_net(x, y)
+        elif metodo == "Polinomial":         _reg_no_impl(metodo)
+        elif metodo == "Robusta (Huber)":    _reg_no_impl(metodo)
+        elif metodo == "Robusta (RANSAC)":   _reg_no_impl(metodo)
+        elif metodo == "Logística":          _reg_no_impl(metodo)
+        elif metodo == "Stepwise":           _reg_no_impl(metodo)
+        elif metodo == "Bayesiana":          _reg_no_impl(metodo)
+        else:
+            messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
+    except Exception as e:
+        messagebox.showerror("Error", f"Regresión falló:\n{e}")
+
+
+def _reg_no_impl(metodo):
+    messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
+
+
+def _ols_estadisticos(x, y):
+    """OLS y = b0 + b1*x con SE, t, p, IC95%, R², R²adj, RMSE, F."""
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 3:
+        raise ValueError("Se necesitan al menos 3 puntos para OLS.")
+
+    X = np.column_stack([np.ones(n), x])
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)     # [b0, b1]
+    y_hat = X @ beta
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean())**2).sum())
+    r2     = 1.0 - ss_res/ss_tot if ss_tot > 0 else 0.0
+    r2_adj = 1.0 - (1.0 - r2)*(n - 1)/(n - 2) if n > 2 else float("nan")
+    rmse   = float(np.sqrt(ss_res/n))
+    dof    = n - 2
+    sigma2 = ss_res/dof if dof > 0 else float("nan")
+
+    try:
+        cov = sigma2 * np.linalg.inv(X.T @ X)
+        se  = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        se = np.full(2, np.nan)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        tval = beta/se
+    pval = 2.0 * st.t.sf(np.abs(tval), dof)
+    tcrit = st.t.ppf(0.975, dof)
+    ic_lo = beta - tcrit*se
+    ic_hi = beta + tcrit*se
+
+    if dof > 0 and r2 < 1.0:
+        F  = (r2/1.0) / ((1.0 - r2)/dof)
+        pF = st.f.sf(F, 1, dof)
+    else:
+        F, pF = float("nan"), float("nan")
+
+    return dict(n=n, beta=beta, se=se, t=tval, p=pval,
+                ic_lo=ic_lo, ic_hi=ic_hi, r2=r2, r2_adj=r2_adj,
+                rmse=rmse, F=F, pF=pF, y_hat=y_hat, dof=dof)
+
+
+def reg_ols(x, y):
+    """Regresión Lineal Simple OLS. Escribe reporte y actualiza plot."""
+    global curva_regresion
+
+    r = _ols_estadisticos(x, y)
+    b0, b1 = r["beta"]
+    params = f"y = {b1:.6f}·x + {b0:.6f}"
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, r["y_hat"])),
+        "tipo": "Regresión Lineal OLS",
+        "params": params,
+        "r_squared": float(r["r2"]),
+    }
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN LINEAL (OLS)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# n        = {r['n']}
+# R²       = {r['r2']:.6f}
+# R² adj   = {r['r2_adj']:.6f}
+# RMSE     = {r['rmse']:.6f}
+# F(1,{r['dof']}) = {r['F']:.4f}   p = {r['pF']:.3e}
+# ─── Coeficientes ───────────────────────────
+#         β          SE         t          p          IC95% [lo, hi]
+# b0 {b0:10.6f} {r['se'][0]:10.6f} {r['t'][0]:9.3f} {r['p'][0]:10.3e}  [{r['ic_lo'][0]:.4f}, {r['ic_hi'][0]:.4f}]
+# b1 {b1:10.6f} {r['se'][1]:10.6f} {r['t'][1]:9.3f} {r['p'][1]:10.3e}  [{r['ic_lo'][1]:.4f}, {r['ic_hi'][1]:.4f}]
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def _construir_polinomio(x, grado):
+    """Devuelve matriz X = [1, x, x², ..., x^g] y nombres de columnas."""
+    x = np.asarray(x, float)
+    cols = [np.ones_like(x)]
+    nombres = ["b0"]
+    for g in range(1, grado + 1):
+        cols.append(x ** g)
+        nombres.append(f"x^{g}" if g > 1 else "x")
+    return np.column_stack(cols), nombres
+
+
+#def _metricas_regresion(y, y_hat):
+#    """R², R²adj, RMSE, n."""
+#    y = np.asarray(y, float); y_hat = np.asarray(y_hat, float)
+#    n = len(y)
+#    ss_res = float(((y - y_hat) ** 2).sum())
+#    ss_tot = float(((y - y.mean()) ** 2).sum())
+#    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+#    p = X_grados = None  # placeholder para evitar lints (no se usa aquí)
+#    r2_adj = float("nan")
+#    rmse = float(np.sqrt(ss_res / n))
+#    return dict(n=n, r2=r2, r2_adj=r2_adj, rmse=rmse)
+
+
+def reg_ridge(x, y):
+    """Regresión Ridge (L2) sobre base polinomial de grado g, estandarizada."""
+    global curva_regresion
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    g = max(1, int(grado_reg_var.get()))
+    alpha = float(alpha_reg_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+
+    # Matriz polinomial SIN columna de unos (StandardScaler centra)
+    Xp = np.column_stack([x ** k for k in range(1, g + 1)])  # n×g
+    scaler = StandardScaler(with_mean=True, with_std=True)
+    Xs = scaler.fit_transform(Xp)
+
+    model = Ridge(alpha=alpha, fit_intercept=True)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Coeficientes en escala original:
+    # y = b0 + Σ (coef_s[i]/scale[i]) · (x^i − mean[i])
+    coef_orig = model.coef_ / scaler.scale_
+    b0_orig = float(model.intercept_ - np.sum(coef_orig * scaler.mean_))
+
+    # Métricas
+    ss_res = float(((y - y_hat) ** 2).sum())
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / (n - g - 1) if n > g + 1 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+    dof = max(n - g - 1, 1)
+
+    # t/p/IC sobre coeficientes estandarizados (aproximación clásica de Ridge)
+    resid = y - y_hat
+    sigma2 = float((resid @ resid) / dof)
+    XtX = Xs.T @ Xs + alpha * np.eye(g)
+    try:
+        cov_s = sigma2 * np.linalg.inv(XtX)
+        se_s = np.sqrt(np.diag(cov_s))
+    except np.linalg.LinAlgError:
+        se_s = np.full(g, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t_s = model.coef_ / se_s
+    p_s = 2.0 * st.t.sf(np.abs(t_s), dof)
+    tcrit = st.t.ppf(0.975, dof)
+    ic_lo = model.coef_ - tcrit * se_s
+    ic_hi = model.coef_ + tcrit * se_s
+
+    # Ecuación legible
+    terminos = [f"{b0_orig:.6f}"]
+    for i, c in enumerate(coef_orig, start=1):
+        signo = "+" if c >= 0 else "−"
+        pot = "x" if i == 1 else f"x^{i}"
+        terminos.append(f"{signo} {abs(c):.6f}·{pot}")
+    params = "y = " + " ".join(terminos)
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat)),
+        "tipo": f"Ridge (L2) · grado {g} · α={alpha:g}",
+        "params": params,
+        "r_squared": float(r2),
+    }
+
+    # Tabla de coeficientes
+    filas = [
+        f"# b0             {b0_orig:10.6f}",
+    ]
+    for i in range(1, g + 1):
+        pot = "x" if i == 1 else f"x^{i}"
+        filas.append(
+            f"# {pot:<8}   orig {coef_orig[i-1]:10.6f}   "
+            f"std {model.coef_[i-1]:10.6f}   "
+            f"t {t_s[i-1]:8.3f}   p {p_s[i-1]:9.3e}   "
+            f"IC95% [{ic_lo[i-1]:.4f}, {ic_hi[i-1]:.4f}]"
+        )
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN RIDGE (L2)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Grado    = {g}
+# α (L2)   = {alpha:g}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# ─── Coeficientes (orig / std) ──────────────
+{chr(10).join(filas)}
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_lasso(x, y):
+    """Regresión Lasso (L1) sobre base polinomial de grado g, estandarizada."""
+    global curva_regresion
+    from sklearn.linear_model import Lasso
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    g = max(1, int(grado_reg_var.get()))
+    alpha = float(alpha_reg_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+
+    # Base polinomial (sin columna de unos; StandardScaler centra)
+    Xp = np.column_stack([x ** k for k in range(1, g + 1)])
+    scaler = StandardScaler(with_mean=True, with_std=True)
+    Xs = scaler.fit_transform(Xp)
+
+    model = Lasso(alpha=alpha, fit_intercept=True, max_iter=100_000)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Coeficientes en escala original
+    coef_orig = model.coef_ / scaler.scale_
+    b0_orig = float(model.intercept_ - np.sum(coef_orig * scaler.mean_))
+
+    # Métricas
+    ss_res = float(((y - y_hat) ** 2).sum())
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / (n - g - 1) if n > g + 1 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # Ecuación legible (omite términos con coef exactamente 0)
+    terminos = [f"{b0_orig:.6f}"]
+    n_zeros = 0
+    for i, c in enumerate(coef_orig, start=1):
+        if abs(c) < 1e-12 and abs(model.coef_[i-1]) < 1e-12:
+            n_zeros += 1
+            continue
+        signo = "+" if c >= 0 else "−"
+        pot = "x" if i == 1 else f"x^{i}"
+        terminos.append(f"{signo} {abs(c):.6f}·{pot}")
+    params = "y = " + " ".join(terminos) if len(terminos) > 1 else f"y = {b0_orig:.6f}  (todos los coefs = 0)"
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat)),
+        "tipo": f"Lasso (L1) · grado {g} · α={alpha:g}",
+        "params": params,
+        "r_squared": float(r2),
+    }
+
+    # Tabla de coeficientes
+    filas = [f"# b0             orig {b0_orig:10.6f}"]
+    for i in range(1, g + 1):
+        pot = "x" if i == 1 else f"x^{i}"
+        activo = "  ← 0" if (abs(coef_orig[i-1]) < 1e-12 and abs(model.coef_[i-1]) < 1e-12) else ""
+        filas.append(
+            f"# {pot:<8}   orig {coef_orig[i-1]:10.6f}   "
+            f"std {model.coef_[i-1]:10.6f}{activo}"
+        )
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN LASSO (L1)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Grado    = {g}
+# α (L1)   = {alpha:g}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# Coefs en 0 : {n_zeros} / {g}
+# ─── Coeficientes (orig / std) ──────────────
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# Lasso introduce sesgo por la penalización L1;
+# los estadísticos t/p/IC clásicos NO son válidos
+# y por eso no se reportan. Para inferencia usa
+# post-Lasso (OLS sobre variables activas).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_elastic_net(x, y):
+    """Regresión Elastic Net sobre base polinomial de grado g, estandarizada."""
+    global curva_regresion
+    from sklearn.linear_model import ElasticNet
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    g = max(1, int(grado_reg_var.get()))
+    alpha = float(alpha_reg_var.get())
+    rho   = float(l1_ratio_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+    if not (0.0 <= rho <= 1.0):
+        raise ValueError("ρ (l1_ratio) debe estar en [0, 1].")
+
+    Xp = np.column_stack([x ** k for k in range(1, g + 1)])
+    scaler = StandardScaler(with_mean=True, with_std=True)
+    Xs = scaler.fit_transform(Xp)
+
+    model = ElasticNet(alpha=alpha, l1_ratio=rho,
+                       fit_intercept=True, max_iter=100_000)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    coef_orig = model.coef_ / scaler.scale_
+    b0_orig = float(model.intercept_ - np.sum(coef_orig * scaler.mean_))
+
+    ss_res = float(((y - y_hat) ** 2).sum())
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / (n - g - 1) if n > g + 1 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    terminos = [f"{b0_orig:.6f}"]
+    n_zeros = 0
+    for i, c in enumerate(coef_orig, start=1):
+        if abs(c) < 1e-12 and abs(model.coef_[i-1]) < 1e-12:
+            n_zeros += 1
+            continue
+        signo = "+" if c >= 0 else "−"
+        pot = "x" if i == 1 else f"x^{i}"
+        terminos.append(f"{signo} {abs(c):.6f}·{pot}")
+    params = ("y = " + " ".join(terminos)) if len(terminos) > 1 \
+             else f"y = {b0_orig:.6f}  (todos los coefs = 0)"
+
+    # Etiqueta del régimen según ρ
+    if rho == 0.0:
+        regimen = "Ridge puro"
+    elif rho == 1.0:
+        regimen = "Lasso puro"
+    else:
+        regimen = "mixto"
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat)),
+        "tipo": f"Elastic Net · grado {g} · α={alpha:g} · ρ={rho:g}",
+        "params": params,
+        "r_squared": float(r2),
+    }
+
+    filas = [f"# b0             orig {b0_orig:10.6f}"]
+    for i in range(1, g + 1):
+        pot = "x" if i == 1 else f"x^{i}"
+        activo = "  ← 0" if (abs(coef_orig[i-1]) < 1e-12 and abs(model.coef_[i-1]) < 1e-12) else ""
+        filas.append(
+            f"# {pot:<8}   orig {coef_orig[i-1]:10.6f}   "
+            f"std {model.coef_[i-1]:10.6f}{activo}"
+        )
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN ELASTIC NET
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Grado    = {g}
+# α        = {alpha:g}
+# ρ (l1)   = {rho:g}   →  {regimen}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# Coefs en 0 : {n_zeros} / {g}
+# ─── Coeficientes (orig / std) ──────────────
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# Elastic Net combina L1 (selección) y L2 (estabilidad).
+# Con ρ=1 equivale a Lasso; con ρ=0 equivale a Ridge.
+# Los t/p/IC clásicos no son válidos (sesgo L1).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    
+def cmd_quitar_regresion():
+    """Borra la última curva de regresión del plot."""
+    global curva_regresion
+    if curva_regresion is None:
+        messagebox.showinfo("Aviso", "No hay regresión que borrar")
+        return
+    curva_regresion = None
+    replot()
+
+
+
+
+
+
+
+
+
+
+    
 # ======================================================================================== Funciónes
 
 def cmd_genfnc():
@@ -4823,7 +5326,7 @@ btn_applot = tk.Button(frm_playd, text=" 🚀", width=3, font=fnt, command=aplic
 btn_applot.pack(padx=(1,1), pady=(1,1), side="right")
 
 frm_bins = tk.Frame(frm_playe, width=10)
-frm_bins.pack(side="top")
+#frm_bins.pack(side="top")
 
 
 
@@ -5072,6 +5575,22 @@ btn_stats.pack(padx=(1,1), pady=(2,2), side="top")
 
 # ================================================================================================================================================ botones ajuste ⚙️
 
+def _al_cambiar_reg(event=None):
+    """Muestra opciones (grado/α/ρ) según el método elegido."""
+    metodo = cmb_reg.get().strip()
+
+    # Grado y α: Ridge, Lasso, Elastic Net
+    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
+        frm_reg_opts.pack(side="top", fill="x", pady=(2, 0))
+    else:
+        frm_reg_opts.pack_forget()
+
+    # ρ (l1_ratio): sólo Elastic Net
+    if metodo == "Elastic Net":
+        ent_reg_l1ratio.pack(side="left", padx=(0, 4))
+    else:
+        ent_reg_l1ratio.pack_forget()
+
 frm_adj = tk.Frame(frm_fit, width=10)
 frm_adj.pack(side="top")
 
@@ -5081,6 +5600,74 @@ cmb_ajuste.pack(side="left", padx=(1,1))
  
 btn_ajustar = tk.Button(frm_adj, text=" 🚀 ", width=3, anchor="e", font=fnt, command=ajustar_curva)
 btn_ajustar.pack(side="right", padx=(1,1), pady=(1,1))
+
+# ── Combo de regresión (oculto por defecto; aparece al elegir "Lineal") ──
+frm_reg_extra = tk.Frame(frm_fit, width=10)
+# ⚠️ NO se empaca aquí; se muestra/oculta dinámicamente.
+
+cmb_reg = ttk.Combobox(frm_reg_extra, values=tipos_regresion,
+                       state="readonly", width=10, font=fnt)
+cmb_reg.set(" Método ")
+cmb_reg.pack(side="left", padx=(1,1))
+
+btn_reg = tk.Button(frm_reg_extra, text=" 🚀 ", width=3, anchor="e",
+                    font=fnt, command=aplicar_regresion)
+btn_reg.pack(side="right", padx=(1,1), pady=(1,1))
+
+
+
+
+# ── Opciones dinámicas (grado + α) — ocultas salvo para métodos regularizados ──
+frm_reg_opts = tk.Frame(frm_reg_extra)
+# ⚠️ NO se empaca aquí; se muestra/oculta dinámicamente.
+
+tk.Label(frm_reg_opts, text="G:", font=fnt).pack(side="left", padx=(4, 1))
+spn_reg_grado = tk.Spinbox(frm_reg_opts, from_=1, to=10, increment=1,
+                            width=3, font=fnt, justify="right",
+                            textvariable=grado_reg_var)
+spn_reg_grado.pack(side="left", padx=(0, 6))
+
+tk.Label(frm_reg_opts, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_alpha = tk.Entry(frm_reg_opts, textvariable=alpha_reg_var, width=6, font=fnt, justify="right")
+ent_reg_alpha.pack(side="left", padx=(0, 4))
+
+l1_ratio_var = tk.DoubleVar(value=0.5)
+
+# — contenedor para ρ (para poder ocultarlo entero) —
+frm_reg_l1 = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_l1, text="ρ:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_l1ratio = tk.Entry(frm_reg_l1, textvariable=l1_ratio_var,
+                            width=5, font=fnt, justify="right")
+ent_reg_l1ratio.pack(side="left", padx=(0, 4))
+
+
+
+
+
+
+def _al_cambiar_ajuste(event=None):
+    """Muestra el combo de regresión sólo cuando se elige 'Lineal'."""
+    if cmb_ajuste.get().strip() == "Lineal":
+        frm_reg_extra.pack(side="top", after=frm_adj, pady=(2, 0))
+    else:
+        frm_reg_extra.pack_forget()
+
+cmb_ajuste.bind("<<ComboboxSelected>>", _al_cambiar_ajuste)
+
+def _al_cambiar_reg(event=None):
+    """Muestra opciones (grado/α) sólo para métodos regularizados."""
+    metodo = cmb_reg.get().strip()
+    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
+        frm_reg_opts.pack(side="top", fill="x", pady=(2, 0))
+    else:
+        frm_reg_opts.pack_forget()
+    if metodo == "Elastic Net":
+        frm_reg_l1.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_l1.pack_forget()
+
+cmb_reg.bind("<<ComboboxSelected>>", _al_cambiar_reg)
 
 # ================================================================================================================================================ botones limpiar 🧹
 
@@ -5096,6 +5683,7 @@ btn_eliminar.config(menu=mnu_eliminar)
 mnu_eliminar.add_command(label="Borrar test", command=cmd_quitar_test)
 mnu_eliminar.add_command(label="Borrar filtro", command=cmd_quitar_ultimo_suavizado)
 mnu_eliminar.add_command(label="Borrar ajuste", command=cmd_quitar_ajuste)
+mnu_eliminar.add_command(label="Borrar regresión", command=cmd_quitar_regresion)
 mnu_eliminar.add_command(label="Limpiar comentarios", command=cmd_quitar_coment)
 mnu_eliminar.add_command(label="Borrar editado", command=cmd_quitar_editado)
 mnu_eliminar.add_command(label="Limpiar datos", command=cmd_quitar_datos)
