@@ -67,13 +67,9 @@ tipos_grafico = [
     ("Línea + marcadores", "line_markers"),
     ("Histograma", "hist"),  # 👈 NUEVO
 ]
-tipo_ajuste = [
+tipos_ajuste = [
     " Ajuste",
-    "Lineal",
-    "Cuadrático",
-    "Cúbico",
-    "Polinomial (grado 4)",
-    "Polinomial (grado 5)",
+    "Regresión",
     "Exponencial",
     "Logarítmico",
     "Potencia",
@@ -97,8 +93,14 @@ tipos_regresion = [
     "Lasso (L1)",
     "Elastic Net",
     "Polinomial",
+    "Splines",
     "Robusta (Huber)",
     "Robusta (RANSAC)",
+    "Theil-Sen",
+    "Cuantiles",
+    "SVR",
+    "KNN",
+    "Poisson", 
     "Logística",
     "Stepwise",
     "Bayesiana",
@@ -129,6 +131,16 @@ kernel_conv_var = tk.StringVar(value="1, 2, 1")   # 👈 valor por defecto
 
 gauss_n_var = tk.IntVar(value=2)          # número de gaussianas
 gauss_filas = []                          # lista de (varA, varMu, varSigma) — se reconstruye
+
+
+k_clf_var = tk.IntVar(value=5)
+weights_clf_var = tk.StringVar(value="uniform")
+cv_clf_var = tk.BooleanVar(value=False)
+curva_clasificacion = None
+tipos_clasificacion = [
+    "KNN",                     # ← por ahora sólo KNN
+    # futuros: "Naive Bayes", "Decision Tree", "Random Forest", "SVM"
+]
 
 # ======================================================================================== guardadr cambios
 
@@ -1378,7 +1390,7 @@ def _tomar_vista_actual():
 
 def replot():
     ax.clear()
-    
+
     def plot_data(x, y, color, label, linewidth=1.5, linestyle="-", alpha=0.75):
         if tipo_grafico == "line":
             ax.plot(x, y, color=color, linewidth=linewidth, linestyle=linestyle, alpha=alpha, label=label)
@@ -1411,19 +1423,135 @@ def replot():
 
     for c in curvas_editadas:
         plot_data(c["x"], c["y"], c["color"], c["nombre"], linewidth=2, alpha=0.75)
-    
+
     for c in curvas_suavizadas:
         plot_data(c["x"], c["y"], c["color"], c["nombre"], linewidth=1.0, linestyle="--", alpha=0.5)
 
     if curva_ajuste:
         ax.plot(curva_ajuste["x"], curva_ajuste["y"], color="#e74c3c", linewidth=0.75, linestyle="-", alpha=0.75,
                 label=f"Ajuste: {curva_ajuste['tipo']} (R²={curva_ajuste['r_squared']:.3f})")
-    if curva_regresion:
+    # ── Regresión: línea naranja (excepto Logística) ──
+
+    # ── Múltiple OLS: scatter y_real vs y_predicho + diagonal y=x ──
+    # ── Regresión: línea naranja (para métodos "genéricos") ──
+    if (curva_regresion
+            and not curva_regresion.get("es_logistica")
+            and not curva_regresion.get("es_multiple")
+            and not curva_regresion.get("es_bayesiana")
+            and not curva_regresion.get("es_theilsen")
+            and not curva_regresion.get("es_cuantiles")
+            and not curva_regresion.get("es_splines")
+            and not curva_regresion.get("es_svr") 
+       ):
         ax.plot(curva_regresion["x"], curva_regresion["y"],
                 color="#e67e22", linewidth=2.0, linestyle="--",
-                label=curva_regresion["tipo"])
+                label=curva_regresion["tipo"], zorder=5)
+
+        # Outliers de RANSAC (resaltado)
+        outs = curva_regresion.get("outliers_xy", [])
+        if outs:
+            ox = [p[0] for p in outs]
+            oy = [p[1] for p in outs]
+            ax.scatter(ox, oy,
+                       s=70, facecolors="none", edgecolors="#e74c3c",
+                       linewidths=2.0, zorder=10,
+                       label=f"Outliers ({len(outs)})")
+
+     # ── Cuantiles: línea magenta ──
+    if curva_regresion and curva_regresion.get("es_cuantiles"):
+        tau = curva_regresion.get("tau", 0.5)
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#c0392b", linewidth=2.2, linestyle="-.",
+                label=f"Cuantiles τ={tau:g} (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+     # ── SVR: línea púrpura ──
+    if curva_regresion and curva_regresion.get("es_svr"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#8e44ad", linewidth=2.2, linestyle="-",
+                label=f"SVR (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── KNN: línea verde oliva ──
+    if curva_regresion and curva_regresion.get("es_knn"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#27ae60", linewidth=2.2, linestyle="-",
+                label=f"KNN (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── Poisson: línea naranja quemado ──
+    if curva_regresion and curva_regresion.get("es_poisson"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#d35400", linewidth=2.2, linestyle="-",
+                label=f"Poisson (pseudo-R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
     
-    if tipo_grafico == "hist":
+    if curva_regresion and curva_regresion.get("es_theilsen"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#16a085", linewidth=2.2, linestyle="-",
+                label=f"Theil-Sen (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── Splines: línea azul claro ──
+    if curva_regresion and curva_regresion.get("es_splines"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#2980b9", linewidth=2.2, linestyle="-",
+                label=f"Splines (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+    
+    # ── Bayesiana: banda de incertidumbre + línea central ──
+    if curva_regresion and curva_regresion.get("es_bayesiana"):
+        ax.fill_between(curva_regresion["x"],
+                        curva_regresion["y_lo"],
+                        curva_regresion["y_hi"],
+                        color="#3498db", alpha=0.20,
+                        label="IC 95% bayesiano", zorder=3)
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#2980b9", linewidth=2.2,
+                label="Bayesiana (media)", zorder=5)
+    
+    # ── Regresión Logística: sigmoide + puntos binarios + umbral ──
+    if curva_regresion and curva_regresion.get("es_logistica"):
+        # Sigmoide
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#9b59b6", linewidth=2.2, label="Sigmoide", zorder=5)
+        
+        # Puntos binarios
+        pts = curva_regresion.get("puntos_binarios", [])
+        if pts:
+            px0 = [p[0] for p in pts if p[1] == 0]
+            py0 = [p[1] for p in pts if p[1] == 0]
+            px1 = [p[0] for p in pts if p[1] == 1]
+            py1 = [p[1] for p in pts if p[1] == 1]
+            ax.scatter(px0, py0, s=45, color="#3498db",
+                       edgecolors="white", linewidths=0.8,
+                       label="y=0", zorder=8)
+            ax.scatter(px1, py1, s=45, color="#2ecc71",
+                       edgecolors="white", linewidths=0.8,
+                       label="y=1", zorder=8)
+
+        # Línea de decisión y = 0.5
+        ax.axhline(0.5, color="#7f8c8d", linestyle=":",
+                   linewidth=1.2, label="umbral 0.5", zorder=3)
+
+    if curva_clasificacion:
+        xv = curva_clasificacion["x"]
+        yv = curva_clasificacion["y"]
+        yp = curva_clasificacion["y_pred"]
+        clases = curva_clasificacion["clases"]
+        colores = ["#3498db", "#2ecc71", "#e74c3c", "#f39c12",
+                   "#9b59b6", "#1abc9c", "#e67e22", "#34495e"]
+        for i, c in enumerate(clases):
+            idx = [j for j, yj in enumerate(yv) if yj == c]
+            xs_c = [xv[j] for j in idx]
+            ys_c = [yv[j] for j in idx]
+            ax.scatter(xs_c, ys_c, s=45,
+                       color=colores[i % len(colores)],
+                       edgecolors="white", linewidths=0.8,
+                       label=f"Clase {c}", zorder=8)
+            
+    
+    if tipo_grafico == "hist": 
         ax.set_xlabel("Voltaje (V)")
         ax.set_ylabel("Frecuencia")
         ax.set_title("Distribución")
@@ -1442,8 +1570,6 @@ def replot():
         ax.set_title(titulo)
     elif tipo_grafico == "hist":
         ax.set_title("Distribución")
-#    elif _sistema_activo_es_termometro():
-#        ax.set_title("Temperatura vs tiempo")
     else:
         ax.set_title("Observaciones")
 
@@ -1454,9 +1580,9 @@ def replot():
 #            ax.set_xlim(xlim_var[0], xlim_var[1])
 #        if ylim_var[0] is not None and ylim_var[1] is not None:
 #            ax.set_ylim(ylim_var[0], ylim_var[1])
-    
+
     canvas.draw_idle()
-    
+
 # ================================================================================================================== limpiar
 
 def _cmd_limpiar_aux():
@@ -2088,36 +2214,36 @@ def ajustar_curva():
     y = np.array(datos_y_orig)
     
     try:
-        if tipo == "Lineal":
+        if tipo == "Regresión":
             # y = mx + b
             coef = np.polyfit(x, y, 1)
             m, b = coef
             y_ajustado = m * x + b
             params = f"y = {m:.6f}x + {b:.6f}"
             
-        elif tipo == "Cuadrático":
-            # y = ax² + bx + c
-            coef = np.polyfit(x, y, 2)
-            a, b, c = coef
-            y_ajustado = a * x**2 + b * x + c
-            params = f"y = {a:.6f}x² + {b:.6f}x + {c:.6f}"
+#        elif tipo == "Cuadrático":
+#            # y = ax² + bx + c
+#            coef = np.polyfit(x, y, 2)
+#            a, b, c = coef
+#            y_ajustado = a * x**2 + b * x + c
+#            params = f"y = {a:.6f}x² + {b:.6f}x + {c:.6f}"
             
-        elif tipo == "Cúbico":
-            # y = ax³ + bx² + cx + d
-            coef = np.polyfit(x, y, 3)
-            a, b, c, d = coef
-            y_ajustado = a * x**3 + b * x**2 + c * x + d
-            params = f"y = {a:.6f}x³ + {b:.6f}x² + {c:.6f}x + {d:.6f}"
+#        elif tipo == "Cúbico":
+#            # y = ax³ + bx² + cx + d
+#            coef = np.polyfit(x, y, 3)
+#            a, b, c, d = coef
+#            y_ajustado = a * x**3 + b * x**2 + c * x + d
+#            params = f"y = {a:.6f}x³ + {b:.6f}x² + {c:.6f}x + {d:.6f}"
             
-        elif tipo == "Polinomial 4°":
-            coef = np.polyfit(x, y, 4)
-            y_ajustado = np.polyval(coef, x)
-            params = "Polinomio grado 4 (coeficientes en comentarios)"
+#        elif tipo == "Polinomial 4°":
+#            coef = np.polyfit(x, y, 4)
+#            y_ajustado = np.polyval(coef, x)
+#            params = "Polinomio grado 4 (coeficientes en comentarios)"
             
-        elif tipo == "Polinomial 5°":
-            coef = np.polyfit(x, y, 5)
-            y_ajustado = np.polyval(coef, x)
-            params = "Polinomio grado 5 (coeficientes en comentarios)"
+#        elif tipo == "Polinomial 5°":
+#            coef = np.polyfit(x, y, 5)
+#            y_ajustado = np.polyval(coef, x)
+#            params = "Polinomio grado 5 (coeficientes en comentarios)"
             
         elif tipo == "Exponencial":
             # y = a * e^(bx)
@@ -2217,25 +2343,26 @@ def aplicar_regresion():
 
     try:
         if   metodo == "Lineal (OLS)":       reg_ols(x, y)
-        elif metodo == "Múltiple (OLS)":     _reg_no_impl(metodo)
+        elif metodo == "Múltiple (OLS)":     reg_multiple(x, y)
         elif metodo == "Ridge (L2)":         reg_ridge(x, y)
         elif metodo == "Lasso (L1)":         reg_lasso(x, y)
         elif metodo == "Elastic Net":        reg_elastic_net(x, y)
-        elif metodo == "Polinomial":         _reg_no_impl(metodo)
-        elif metodo == "Robusta (Huber)":    _reg_no_impl(metodo)
-        elif metodo == "Robusta (RANSAC)":   _reg_no_impl(metodo)
-        elif metodo == "Logística":          _reg_no_impl(metodo)
-        elif metodo == "Stepwise":           _reg_no_impl(metodo)
-        elif metodo == "Bayesiana":          _reg_no_impl(metodo)
+        elif metodo == "Polinomial":         reg_polinomial(x, y)
+        elif metodo == "Splines":            reg_splines(x, y)
+        elif metodo == "Robusta (Huber)":    reg_huber(x, y)
+        elif metodo == "Robusta (RANSAC)":   reg_ransac(x, y)
+        elif metodo == "Theil-Sen":          reg_theilsen(x, y)
+        elif metodo == "Cuantiles":          reg_cuantiles(x, y)
+        elif metodo == "SVR":                reg_svr(x, y)
+        elif metodo == "KNN":                reg_knn(x, y)
+        elif metodo == "Poisson":            reg_poisson(x, y)
+        elif metodo == "Logística":          reg_logistica(x, y)
+        elif metodo == "Stepwise":           reg_stepwise(x, y)
+        elif metodo == "Bayesiana":          reg_bayesiana(x, y)
         else:
             messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
     except Exception as e:
         messagebox.showerror("Error", f"Regresión falló:\n{e}")
-
-
-def _reg_no_impl(metodo):
-    messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
-
 
 def _ols_estadisticos(x, y):
     """OLS y = b0 + b1*x con SE, t, p, IC95%, R², R²adj, RMSE, F."""
@@ -2630,6 +2757,1455 @@ def reg_elastic_net(x, y):
     casilla_comnt.see(tk.END)
     replot()
 
+def reg_polinomial(x, y):
+    """Regresión Polinomial por OLS (sin penalización) con estadísticos completos."""
+    global curva_regresion
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    g = max(1, int(grado_reg_var.get()))
+    if n <= g + 1:
+        raise ValueError(f"Se necesitan más de {g+1} puntos para grado {g}.")
+
+    # Matriz de diseño [1, x, x², ..., x^g]
+    X = np.column_stack([x ** k for k in range(0, g + 1)])  # n×(g+1)
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    y_hat = X @ beta
+
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - (g + 1)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+    sigma2 = ss_res / dof if dof > 0 else float("nan")
+
+    # AIC / BIC (asumiendo residuos gaussianos)
+    k = g + 1
+    if ss_res > 0:
+        ll = n * np.log(ss_res / n) + n * (1 + np.log(2 * np.pi))
+    else:
+        ll = -np.inf
+    aic = 2 * k - 2 * ll
+    bic = k * np.log(n) - 2 * ll
+
+    # Estadísticos de los coeficientes
+    try:
+        cov = sigma2 * np.linalg.inv(X.T @ X)
+        se = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        se = np.full(k, np.nan)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t_val = beta / se
+    p_val = 2.0 * st.t.sf(np.abs(t_val), dof) if dof > 0 else np.full(k, np.nan)
+    t_crit = st.t.ppf(0.975, dof) if dof > 0 else float("nan")
+    ic_lo = beta - t_crit * se
+    ic_hi = beta + t_crit * se
+
+    # F global (modelo vs solo intercepto)
+    if dof > 0 and ss_tot > 0:
+        F = ((ss_tot - ss_res) / g) / (ss_res / dof)
+        pF = st.f.sf(F, g, dof)
+    else:
+        F, pF = float("nan"), float("nan")
+
+    # Ecuación legible
+    terminos = [f"{beta[0]:.6f}"]
+    for i, c in enumerate(beta[1:], start=1):
+        signo = "+" if c >= 0 else "−"
+        pot = "x" if i == 1 else f"x^{i}"
+        terminos.append(f"{signo} {abs(c):.6f}·{pot}")
+    params = "y = " + " ".join(terminos)
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat)),
+        "tipo": f"Polinomial · grado {g}",
+        "params": params,
+        "r_squared": float(r2),
+    }
+
+    # Tabla de coeficientes
+    filas = []
+    for i in range(k):
+        nombre = "b0" if i == 0 else ("x" if i == 1 else f"x^{i}")
+        filas.append(
+            f"# {nombre:<6} {beta[i]:10.6f} {se[i]:10.6f} "
+            f"{t_val[i]:9.3f} {p_val[i]:10.3e} "
+            f"[{ic_lo[i]:.4f}, {ic_hi[i]:.4f}]"
+        )
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN POLINOMIAL (OLS)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Grado    = {g}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# AIC      = {aic:.4f}
+# BIC      = {bic:.4f}
+# F({g},{dof}) = {F:.4f}   p = {pF:.3e}
+# ─── Coeficientes ───────────────────────────
+#        β          SE         t          p          IC95% [lo, hi]
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# AIC y BIC permiten comparar entre grados:
+# menor valor = mejor modelo (balance ajuste/complejidad).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_splines(x, y):
+    """Regresión con Splines (B-spline basis + Ridge)."""
+    global curva_regresion
+    from sklearn.preprocessing import SplineTransformer
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 10:
+        raise ValueError("Se necesitan al menos 10 puntos para Splines.")
+
+    n_knots = max(2, int(nudos_spline_var.get()))
+    degree = max(1, int(grado_spline_var.get()))
+
+    X = x.reshape(-1, 1)
+    # alpha muy pequeña para que sea esencialmente OLS sobre la base spline
+    model = make_pipeline(
+        SplineTransformer(n_knots=n_knots, degree=degree, include_bias=False),
+        Ridge(alpha=1e-6, fit_intercept=True)
+    )
+    model.fit(X, y)
+    y_hat = model.predict(X)
+
+    # Número de coeficientes de la base spline
+    n_basis = n_knots + degree - 1
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    k_params = n_basis + 1  # +1 por el intercepto
+    dof = n - k_params
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC
+    if ss_res > 1e-10 * ss_tot if ss_tot > 0 else False:
+        ll = n * np.log(ss_res / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k_params - 2 * ll
+        bic = k_params * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k_params
+        bic = -1e6 + k_params * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    ys = model.predict(xs.reshape(-1, 1))
+
+    # Guardar
+    curva_regresion = {
+        "x": list(map(float, xs)),
+        "y": list(map(float, ys)),
+        "tipo": f"Splines (nudos={n_knots}, grado={degree})",
+        "params": f"B-spline base con {n_basis} funciones + intercepto",
+        "r_squared": float(r2),
+        "es_splines": True,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN CON SPLINES (B-SPLINE)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Nudos  = {n_knots}    Grado = {degree}
+# Coeficientes totales (incl. intercepto) = {k_params}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}
+# BIC    = {_fmt_aic(bic)}
+# ─── Nota ───────────────────────────────────
+# Los splines ajustan polinomios por segmentos,
+# empalmados suavemente en los nudos. Evitan las
+# oscilaciones de los polinomios de alto grado.
+# Aumenta "Nudos" para más flexibilidad.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_huber(x, y):
+    """Regresión Robusta (Huber) — resistente a outliers."""
+    global curva_regresion
+    from sklearn.linear_model import HuberRegressor, LinearRegression
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 3:
+        raise ValueError("Se necesitan al menos 3 puntos para Huber.")
+    epsilon = float(epsilon_reg_var.get())
+    if epsilon <= 0:
+        raise ValueError("ε (epsilon) debe ser > 0.")
+
+    X = x.reshape(-1, 1)
+
+    # 1) OLS de referencia
+    ols = LinearRegression().fit(X, y)
+    y_hat_ols = ols.predict(X)
+
+    # 2) Huber
+    hub = HuberRegressor(epsilon=epsilon, alpha=1e-4, max_iter=1000)
+    hub.fit(X, y)
+    y_hat_hub = hub.predict(X)
+
+    b0 = float(hub.intercept_)
+    b1 = float(hub.coef_[0])
+    params = f"y = {b1:.6f}·x + {b0:.6f}"
+
+    def _metricas(y_true, y_pred):
+        ss_res = float(((y_true - y_pred) ** 2).sum())
+        ss_tot = float(((y_true - y_true.mean()) ** 2).sum())
+        r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+        rmse = float(np.sqrt(ss_res / len(y_true)))
+        return r2, rmse
+
+    r2_hub,  rmse_hub  = _metricas(y, y_hat_hub)
+    r2_ols,  rmse_ols  = _metricas(y, y_hat_ols)
+
+    # 3) Detección de outliers (residuo Huber > k·sigma robusta)
+    resid = y - y_hat_hub
+    mad = float(np.median(np.abs(resid - np.median(resid))))
+    sigma_rob = 1.4826 * mad if mad > 0 else float(np.std(resid))
+    umbral = epsilon * sigma_rob if sigma_rob > 0 else float("inf")
+    mask_out = np.abs(resid) > umbral
+    n_out = int(mask_out.sum())
+
+    # R² adj de Huber (aproximado, k=2 parámetros)
+    dof = n - 2
+    r2_hub_adj = 1.0 - (1.0 - r2_hub) * (n - 1) / dof if dof > 0 else float("nan")
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat_hub)),
+        "tipo": f"Robusta (Huber) · ε={epsilon:g}",
+        "params": params,
+        "r_squared": float(r2_hub),
+    }
+
+    # Tabla: coeficientes Huber vs OLS
+    b0_ols = float(ols.intercept_); b1_ols = float(ols.coef_[0])
+    filas = [
+        f"# b0    Huber {b0:10.6f}    OLS {b0_ols:10.6f}    Δ {b0-b0_ols:+.6f}",
+        f"# b1    Huber {b1:10.6f}    OLS {b1_ols:10.6f}    Δ {b1-b1_ols:+.6f}",
+    ]
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN ROBUSTA (HUBER)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# ε        = {epsilon:g}
+# n        = {n}
+# R²       = {r2_hub:.6f}
+# R² adj   = {r2_hub_adj:.6f}
+# RMSE     = {rmse_hub:.6f}
+# ─── Comparación con OLS ────────────────────
+# R² OLS   = {r2_ols:.6f}    RMSE OLS = {rmse_ols:.6f}
+# Outliers detectados: {n_out} / {n}   (|resid| > ε·σ_rob, σ_rob={sigma_rob:.4f})
+# ─── Coeficientes (Huber vs OLS) ────────────
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# Huber reduce la influencia de outliers: residuos
+# pequeños pesan cuadrático, residuos grandes pesan lineal.
+# ε pequeño → más robusto; ε grande → más parecido a OLS.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_ransac(x, y):
+    """Regresión Robusta (RANSAC) — detecta y excluye outliers explícitamente."""
+    global curva_regresion
+    from sklearn.linear_model import RANSACRegressor, LinearRegression
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 3:
+        raise ValueError("Se necesitan al menos 3 puntos para RANSAC.")
+
+    X = x.reshape(-1, 1)
+
+    # OLS de referencia
+    ols = LinearRegression().fit(X, y)
+    y_hat_ols = ols.predict(X)
+
+    # RANSAC con semilla fija → reproducible
+    ransac = RANSACRegressor(
+        estimator=LinearRegression(),
+        residual_threshold=None,   # estimación automática por MAD
+        max_trials=200,
+        random_state=42,
+    )
+    ransac.fit(X, y)
+    y_hat = ransac.predict(X)
+    inlier_mask = ransac.inlier_mask_
+    outlier_mask = ~inlier_mask
+
+    n_in  = int(inlier_mask.sum())
+    n_out = int(outlier_mask.sum())
+
+    b0 = float(ransac.estimator_.intercept_)
+    b1 = float(ransac.estimator_.coef_[0])
+    params = f"y = {b1:.6f}·x + {b0:.6f}"
+
+    def _metricas(y_true, y_pred):
+        ss_res = float(((y_true - y_pred) ** 2).sum())
+        ss_tot = float(((y_true - y_true.mean()) ** 2).sum())
+        r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+        rmse = float(np.sqrt(ss_res / len(y_true)))
+        return r2, rmse
+
+    r2_ransac, rmse_ransac = _metricas(y, y_hat)
+    r2_ols,    rmse_ols    = _metricas(y, y_hat_ols)
+
+    # R² adj (k=2)
+    dof = n - 2
+    r2_adj = 1.0 - (1.0 - r2_ransac) * (n - 1) / dof if dof > 0 else float("nan")
+
+    # R² calculado SOLO sobre inliers (más representativo del ajuste real)
+    if n_in > 2:
+        y_in = y[inlier_mask]; y_hat_in = y_hat[inlier_mask]
+        ss_res_in = float(((y_in - y_hat_in) ** 2).sum())
+        ss_tot_in = float(((y_in - y_in.mean()) ** 2).sum())
+        r2_in = 1.0 - ss_res_in / ss_tot_in if ss_tot_in > 0 else 0.0
+    else:
+        r2_in = float("nan")
+
+    # Coordenadas de outliers para resaltarlos en el plot
+    outliers_xy = [(float(x[i]), float(y[i])) for i in np.where(outlier_mask)[0]]
+    inliers_xy  = [(float(x[i]), float(y[i])) for i in np.where(inlier_mask)[0]]
+
+    curva_regresion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y_hat)),
+        "tipo": f"Robusta (RANSAC) · {n_in} inliers / {n_out} outliers",
+        "params": params,
+        "r_squared": float(r2_ransac),
+        "outliers_xy": outliers_xy,
+        "inliers_xy":  inliers_xy,
+    }
+
+    # Lista de outliers detectados
+    if n_out > 0:
+        idx_out = np.where(outlier_mask)[0]
+        lista_out = ", ".join(
+            f"({x[i]:.4g},{y[i]:.4g})" for i in idx_out[:15]
+        )
+        if n_out > 15:
+            lista_out += f" … (+{n_out-15} más)"
+        linea_out = f"# Outliers: {lista_out}"
+    else:
+        linea_out = "# Outliers: ninguno detectado"
+
+    b0_ols = float(ols.intercept_); b1_ols = float(ols.coef_[0])
+    filas = [
+        f"# b0    RANSAC {b0:10.6f}    OLS {b0_ols:10.6f}    Δ {b0-b0_ols:+.6f}",
+        f"# b1    RANSAC {b1:10.6f}    OLS {b1_ols:10.6f}    Δ {b1-b1_ols:+.6f}",
+    ]
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN ROBUSTA (RANSAC)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# n        = {n}
+# Inliers  = {n_in}
+# Outliers = {n_out}
+# R² (todos)   = {r2_ransac:.6f}
+# R² (inliers) = {r2_in:.6f}   ← ajuste "limpio"
+# R² adj       = {r2_adj:.6f}
+# RMSE         = {rmse_ransac:.6f}
+# ─── Comparación con OLS ────────────────────
+# R² OLS   = {r2_ols:.6f}    RMSE OLS = {rmse_ols:.6f}
+# ─── Outliers detectados ────────────────────
+{linea_out}
+# ─── Coeficientes (RANSAC vs OLS) ───────────
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# RANSAC ajusta repetidamente a subconjuntos aleatorios
+# y elige el modelo con más inliers. Después reajusta
+# sólo con ellos → la recta ignora los outliers.
+# Semilla fija (42) → resultado reproducible.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def _binarizar_y(y, umbral_ui):
+    """
+    Devuelve (y_bin, umbral_usado, modo).
+    - Si y ya es binaria (sólo {0,1}), modo='auto', umbral=None.
+    - Si umbral_ui > 0, usa ese umbral, modo='manual'.
+    - Si umbral_ui == 0, usa mediana(y), modo='mediana'.
+    """
+    y = np.asarray(y, float)
+    uniq = np.unique(y)
+    if len(uniq) <= 2 and set(np.round(uniq, 12)).issubset({0.0, 1.0}):
+        return y.astype(int), None, "auto (datos ya binarios)"
+    if umbral_ui > 0:
+        return (y > umbral_ui).astype(int), float(umbral_ui), "manual"
+    umbral = float(np.median(y))
+    return (y > umbral).astype(int), umbral, "automático (mediana)"
+
+def reg_theilsen(x, y):
+    """Regresión Robusta Theil-Sen (mediana de pendientes por pares)."""
+    global curva_regresion
+    from scipy.stats import theilslopes
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 4:
+        raise ValueError("Se necesitan al menos 4 puntos para Theil-Sen.")
+
+    # Theil-Sen vía scipy: devuelve slope, intercept, IC95% de la pendiente
+    res = theilslopes(y, x, alpha=0.95)
+    b1 = float(res.slope)
+    b0 = float(res.intercept)
+    lo_slope = float(res.low_slope)
+    hi_slope = float(res.high_slope)
+
+    # Predicciones y métricas
+    y_hat = b0 + b1 * x
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC (aproximados, mismo criterio que los demás)
+    k = 2
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k - 2 * ll
+        bic = k * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k
+        bic = -1e6 + k * np.log(n)
+
+    # Ecuación
+    signo = "+" if b1 >= 0 else "−"
+    params = f"y = {b0:.6f} {signo} {abs(b1):.6f}·x"
+
+    # Guardar
+    idx = np.argsort(x)
+    curva_regresion = {
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
+        "tipo": "Theil-Sen (robusta)",
+        "params": params,
+        "r_squared": float(r2),
+        "es_theilsen": True,   # ← marca para replot (color distinto)
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN ROBUSTA (THEIL-SEN)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
+# ─── Pendiente (IC95%) ──────────────────────
+# b1 = {b1:.6f}   IC95%: [{lo_slope:.6f}, {hi_slope:.6f}]
+# b0 = {b0:.6f}
+# ─── Nota ───────────────────────────────────
+# Theil-Sen calcula la mediana de las pendientes
+# entre TODOS los pares de puntos. Es no paramétrico
+# y tolera hasta ~29% de outliers sin romperse.
+# A diferencia de RANSAC, es determinista (no usa azar).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_cuantiles(x, y):
+    """Regresión de Cuantiles (Quantile Regression) — predice un percentil."""
+    global curva_regresion
+    from sklearn.linear_model import QuantileRegressor
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para Cuantiles.")
+
+    tau = float(tau_reg_var.get())
+    if not (0.0 < tau < 1.0):
+        raise ValueError("τ (cuantil) debe estar en (0, 1).")
+
+    X = x.reshape(-1, 1)
+    # alpha=0 → sin regularización (queremos quantile puro)
+    model = QuantileRegressor(quantile=tau, alpha=0.0, solver="highs")
+    model.fit(X, y)
+    b0 = float(model.intercept_)
+    b1 = float(model.coef_[0])
+    y_hat = model.predict(X)
+
+    # Pinball loss (métrica natural de quantile regression)
+    resid = y - y_hat
+    pinball = float(np.mean(np.maximum(tau * resid, (tau - 1) * resid)))
+
+    # R² clásico (para comparar con otros métodos)
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    k = 2
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k - 2 * ll
+        bic = k * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k
+        bic = -1e6 + k * np.log(n)
+
+    # Ecuación
+    signo = "+" if b1 >= 0 else "−"
+    params = f"y = {b0:.6f} {signo} {abs(b1):.6f}·x"
+
+    # Guardar
+    idx = np.argsort(x)
+    curva_regresion = {
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
+        "tipo": f"Cuantiles τ={tau:g}",
+        "params": params,
+        "r_squared": float(r2),
+        "es_cuantiles": True,   # ← marca para replot (color propio)
+        "tau": tau,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN DE CUANTILES (τ = {tau:g})
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Cuantil τ = {tau:g}   ({tau*100:.1f}° percentil)
+# n        = {n}
+# Pinball  = {pinball:.6f}   ← métrica natural del cuantil
+# R²       = {r2:.6f}   (referencia; no es la métrica óptima aquí)
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
+# ─── Coeficientes ───────────────────────────
+# b0 = {b0:.6f}
+# b1 = {b1:.6f}
+# ─── Nota ───────────────────────────────────
+# τ = 0.5 → mediana (robusta a outliers).
+# τ = 0.9 → percentil 90 (útil para "peor caso").
+# τ pequeño/grande → cuantiles extremos.
+# Pinball loss es la función objetivo minimizada.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_svr(x, y):
+    """Regresión con Máquinas de Vectores de Soporte (SVR)."""
+    global curva_regresion
+    from sklearn.svm import SVR
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para SVR.")
+
+    kernel = kernel_svr_var.get().strip() or "rbf"
+    C = float(c_svr_var.get())
+    eps = float(eps_svr_var.get())
+    if C <= 0:
+        raise ValueError("C debe ser > 0.")
+    if eps < 0:
+        raise ValueError("ε debe ser ≥ 0.")
+
+    # Estandarizar X (crítico para SVR con kernel)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = SVR(kernel=kernel, C=C, epsilon=eps, gamma="scale")
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    k_params = n  # SVR no tiene "parámetros" en el sentido OLS; aproximamos
+    dof = n - 2  # para R²adj usamos 2 como aproximación
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados (SVR no tiene likelihood natural)
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = scaler.transform(xs.reshape(-1, 1))
+    ys = model.predict(xs_std)
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"SVR (kernel={kernel}, C={C:g}, ε={eps:g})",
+        "params": f"SVR con kernel {kernel} (no tiene forma explícita)",
+        "r_squared": float(r2),
+        "es_svr": True,
+    }
+
+    # Reporte
+    n_sv = len(model.support_)
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN SVR (Support Vector Regression)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Kernel = {kernel}
+# C      = {C:g}
+# ε      = {eps:g}
+# Vectores de soporte = {n_sv} / {n}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., SVR no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Nota ───────────────────────────────────
+# SVR busca una función que se desvíe ≤ ε de los
+# valores reales, penalizando desviaciones mayores con C.
+# El kernel {kernel} controla la forma de la función.
+# C grande → más ajuste (riesgo de sobreajuste).
+# C pequeño → más suave (riesgo de subajuste).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_knn(x, y):
+    """Regresión K-Nearest Neighbors (KNN)."""
+    global curva_regresion
+    from sklearn.neighbors import KNeighborsRegressor
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para KNN.")
+
+    k = max(1, int(k_knn_var.get()))
+    if k > n:
+        raise ValueError(f"k={k} no puede ser mayor que n={n}.")
+    weights = weights_knn_var.get().strip() or "uniform"
+
+    # Estandarizar X (KNN es sensible a la escala)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = KNeighborsRegressor(n_neighbors=k, weights=weights)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2   # aproximación (KNN no tiene dof clásico)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot (evaluar en grid)
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = scaler.transform(xs.reshape(-1, 1))
+    ys = model.predict(xs_std)
+
+    # Guardar
+    curva_regresion = {
+        "x": list(map(float, xs)),
+        "y": list(map(float, ys)),
+        "tipo": f"KNN (k={k}, pesos={weights})",
+        "params": f"KNN con k={k} y pesos {weights} (no tiene forma explícita)",
+        "r_squared": float(r2),
+        "es_knn": True,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN KNN (K-Nearest Neighbors)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# k      = {k}
+# Pesos  = {weights}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., KNN no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Nota ───────────────────────────────────
+# KNN predice el promedio de los k vecinos más
+# cercanos. No asume forma funcional.
+# k pequeño → muy flexible (riesgo de sobreajuste).
+# k grande  → muy suave (riesgo de subajuste).
+# Pesos "distance" → vecinos más cercanos pesan más.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_poisson(x, y):
+    """Regresión de Poisson (para datos de conteo)."""
+    global curva_regresion
+    from sklearn.linear_model import PoissonRegressor
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para Poisson.")
+
+    # Validaciones de Poisson
+    if np.any(y < 0):
+        raise ValueError("Poisson requiere y ≥ 0 (datos de conteo).")
+    if not np.allclose(y, np.round(y), atol=1e-6):
+        messagebox.showwarning(
+            "Aviso",
+            "Poisson está pensado para conteos enteros. Tus y no son enteros.\n"
+            "Se ajustará igual, pero interpreta los resultados con cuidado."
+        )
+
+    alpha = float(alpha_poisson_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+
+    X = x.reshape(-1, 1)
+    model = PoissonRegressor(alpha=alpha, max_iter=1000)
+    model.fit(X, y)
+    b0 = float(model.intercept_)
+    b1 = float(model.coef_[0])
+    y_hat = model.predict(X)   # = exp(b0 + b1*x)
+
+    # Devianza de Poisson
+    eps = 1e-12
+    y_safe = np.maximum(y, eps)
+    yh_safe = np.maximum(y_hat, eps)
+    dev = 2.0 * float(np.sum(y_safe * np.log(y_safe / yh_safe) - (y - y_hat)))
+
+    # Pseudo-R² de McFadden
+    y_mean = float(y.mean())
+    y_null = np.full_like(y, y_mean)
+    y_null_safe = np.maximum(y_null, eps)
+    dev_null = 2.0 * float(np.sum(y_safe * np.log(y_safe / y_null_safe) - (y - y_null)))
+    pseudo_r2 = 1.0 - dev / dev_null if dev_null > 0 else float("nan")
+
+    # R² clásico (referencia)
+    ss_res = float(((y - y_hat) ** 2).sum())
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    rmse = float(np.sqrt(ss_res / n))
+
+    # Estadísticos de coeficientes (asintóticos)
+    # Covarianza ≈ (X^T W X)^-1 con W = diag(y_hat)
+    W = y_hat
+    try:
+        XtWX = np.array([[W.sum(), (W * x).sum()],
+                         [(W * x).sum(), (W * x * x).sum()]])
+        cov = np.linalg.inv(XtWX)
+        se = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        se = np.full(2, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z_val = np.array([b0, b1]) / se
+    p_val = 2.0 * st.norm.sf(np.abs(z_val))
+    z_crit = 1.959964
+    ic_lo = np.array([b0, b1]) - z_crit * se
+    ic_hi = np.array([b0, b1]) + z_crit * se
+
+    # AIC/BIC (basados en devianza)
+    k = 2
+    aic = dev + 2 * k
+    bic = dev + k * np.log(n)
+
+    # Ecuación
+    signo = "+" if b1 >= 0 else "−"
+    params = f"log(λ) = {b0:.6f} {signo} {abs(b1):.6f}·x"
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    ys = np.exp(b0 + b1 * xs)
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"Poisson (α={alpha:g})",
+        "params": params,
+        "r_squared": float(pseudo_r2),   # usamos pseudo-R² como "bondad"
+        "es_poisson": True,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN DE POISSON (conteos)
+# ═══════════════════════════════════════════
+# Modelo : {params}
+# α (L2) = {alpha:g}
+# n      = {n}
+# ─── Métricas ───────────────────────────────
+# Devianza       = {dev:.6f}   (menor = mejor)
+# Pseudo-R²      = {pseudo_r2:.6f}   (McFadden)
+# R² (referencia)= {r2:.6f}
+# RMSE           = {rmse:.6f}
+# AIC            = {_fmt_aic(aic)}
+# BIC            = {_fmt_aic(bic)}
+# ─── Coeficientes ───────────────────────────
+#        β           SE         z          p          IC95% [lo, hi]
+# b0 {b0:11.6f} {se[0]:10.6f} {z_val[0]:9.3f} {p_val[0]:10.3e}  [{ic_lo[0]:.4f}, {ic_hi[0]:.4f}]
+# b1 {b1:11.6f} {se[1]:10.6f} {z_val[1]:9.3f} {p_val[1]:10.3e}  [{ic_lo[1]:.4f}, {ic_hi[1]:.4f}]
+# ─── Nota ───────────────────────────────────
+# Poisson modela la TASA de eventos: y_hat = exp(b0 + b1·x).
+# Requiere y ≥ 0 (idealmente entera).
+# Devianza es la métrica principal (análogo de SSE).
+# Pseudo-R² de McFadden: >0.2 razonable, >0.4 bueno.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_logistica(x, y):
+    """Regresión Logística simple con métricas de clasificación."""
+    global curva_regresion
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix, roc_auc_score)
+    from scipy import stats as st
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para Logística.")
+
+    y_bin, umbral_usado, modo = _binarizar_y(y, float(umbral_reg_var.get()))
+    if len(np.unique(y_bin)) < 2:
+        raise ValueError("La binarización produjo una sola clase. Ajusta el umbral.")
+
+    # Ajuste
+    X = x.reshape(-1, 1)
+    model = LogisticRegression(solver="lbfgs", max_iter=1000)
+    model.fit(X, y_bin)
+    b0 = float(model.intercept_[0])
+    b1 = float(model.coef_[0][0])
+
+    # Predicciones
+    y_prob = model.predict_proba(X)[:, 1]
+    y_pred = (y_prob >= 0.5).astype(int)
+
+    # Métricas
+    acc  = accuracy_score(y_bin, y_pred)
+    prec = precision_score(y_bin, y_pred, zero_division=0)
+    rec  = recall_score(y_bin, y_pred, zero_division=0)
+    f1   = f1_score(y_bin, y_pred, zero_division=0)
+    try:
+        auc = roc_auc_score(y_bin, y_prob)
+    except ValueError:
+        auc = float("nan")
+    cm = confusion_matrix(y_bin, y_pred, labels=[0, 1])
+    TN, FP, FN, TP = cm.ravel() if cm.size == 4 else (0, 0, 0, 0)
+
+    # Estadísticos asintóticos (z, p, OR)
+    p_hat = y_prob
+    W = p_hat * (1 - p_hat)
+    try:
+        XtWX = (X * W[:, None]).T @ X
+        XtWX = np.array([[W.sum(), (W * x).sum()],
+                         [(W * x).sum(), (W * x * x).sum()]])
+        cov = np.linalg.inv(XtWX)
+        se = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        se = np.full(2, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        z_val = np.array([b0, b1]) / se
+    p_val = 2.0 * st.norm.sf(np.abs(z_val))
+    OR = np.exp([b0, b1])
+
+    # Curva sigmoide para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    ys_sig = 1.0 / (1.0 + np.exp(-(b0 + b1 * xs)))
+
+    # Guardar en curva_regresion (con extras para replot)
+    curva_regresion = {
+        "x": list(map(float, xs)),
+        "y": list(map(float, ys_sig)),
+        "tipo": f"Logística · umbral: {modo}",
+        "params": f"P(y=1) = 1 / (1 + e^−({b1:.6f}·x + {b0:.6f}))",
+        "r_squared": float(auc),          # usamos AUC como "bondad"
+        "es_logistica": True,
+        "puntos_binarios": [(float(xi), int(ybi)) for xi, ybi in zip(x, y_bin)],
+        "umbral_y": 0.5,
+    }
+
+    # Reporte
+    umbral_txt = (f"{umbral_usado:.6f} ({modo})"
+                  if umbral_usado is not None else modo)
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN LOGÍSTICA
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Binarización : {umbral_txt}
+# n = {n}    n(0) = {int((y_bin==0).sum())}    n(1) = {int((y_bin==1).sum())}
+# ─── Métricas de clasificación ──────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}
+# Recall    = {rec:.4f}
+# F1        = {f1:.4f}
+# AUC       = {auc:.4f}
+# ─── Matriz de confusión ────────────────────
+#              Pred 0    Pred 1
+#   Real 0    {TN:7d}   {FP:7d}
+#   Real 1    {FN:7d}   {TP:7d}
+# ─── Coeficientes ───────────────────────────
+#        β           SE         z          p          OR (e^β)
+# b0 {b0:11.6f} {se[0]:10.6f} {z_val[0]:9.3f} {p_val[0]:10.3e}  {OR[0]:.6f}
+# b1 {b1:11.6f} {se[1]:10.6f} {z_val[1]:9.3f} {p_val[1]:10.3e}  {OR[1]:.6f}
+# ─── Nota ───────────────────────────────────
+# OR = odds ratio: cuánto se multiplican las probabilidades
+# de y=1 por cada unidad de x. OR>1 aumenta, OR<1 reduce.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def _fmt_aic(v):
+    if np.isneginf(v) or v < -1e5:
+        return "-∞ (ajuste perfecto)"
+    return f"{v:.4f}"
+
+def _ajustar_ols_columnas(x, y, indices):
+    """Ajusta OLS usando sólo las potencias en `indices`. Devuelve dict con métricas."""
+    n = len(x)
+    cols = [np.ones(n)] + [x ** k for k in indices]
+    X = np.column_stack(cols)
+    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    y_hat = X @ beta
+    ss_res = float(((y - y_hat) ** 2).sum())
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    k_params = len(indices) + 1
+    dof = n - k_params
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC (residuos gaussianos)
+    # Tratar como "ajuste perfecto" si ss_res es despreciable frente a ss_tot.
+    ss_res_efectivo = ss_res
+    if ss_tot > 0 and ss_res < 1e-10 * ss_tot:
+        ss_res_efectivo = 0.0
+    if ss_res_efectivo > 0:
+        ll = n * np.log(ss_res_efectivo / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k_params - 2 * ll
+        bic = k_params * np.log(n) - 2 * ll
+    else:
+        # Ajuste perfecto: valor muy negativo pero finito, para que el desempate
+        # funcione por número de parámetros (menos parámetros = mejor).
+        aic = -1e6 + 2 * k_params
+        bic = -1e6 + k_params * np.log(n)
+    return dict(beta=beta, y_hat=y_hat, r2=r2, r2_adj=r2_adj,
+                rmse=rmse, aic=aic, bic=bic, k=k_params, indices=indices)
+
+
+def reg_stepwise(x, y):
+    """Selección Stepwise (forward/backward) sobre base polinómica, criterio AIC."""
+    global curva_regresion
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    g = max(1, int(grado_reg_var.get()))
+    direccion = cmb_reg_dir.get().strip()
+
+    if n <= g + 1:
+        raise ValueError(f"Se necesitan más de {g+1} puntos para grado {g}.")
+
+    todos = list(range(1, g + 1))
+    camino = []   # lista de (paso, accion, variable, AIC)
+
+    if direccion == "Forward":
+        actuales = []
+        mejor = _ajustar_ols_columnas(x, y, actuales)   # sólo intercepto
+        aic_act = mejor["aic"]
+        camino.append((0, "inicio", "—", aic_act))
+        paso = 1
+        mejorando = True
+        while mejorando and len(actuales) < g:
+            mejorando = False
+            candidatos = [v for v in todos if v not in actuales]
+            mejor_aic, mejor_var, mejor_modelo = aic_act, None, None
+            for v in candidatos:
+                prueba = sorted(actuales + [v])
+                m = _ajustar_ols_columnas(x, y, prueba)
+                if m["aic"] < mejor_aic - 1e-9:
+                    mejor_aic, mejor_var, mejor_modelo = m["aic"], v, m
+            if mejor_var is not None:
+                actuales = sorted(actuales + [mejor_var])
+                aic_act = mejor_aic
+                mejor = mejor_modelo
+                camino.append((paso, "+", f"x^{mejor_var}", aic_act))
+                paso += 1
+                mejorando = True
+    else:  # Backward
+        actuales = todos[:]
+        mejor = _ajustar_ols_columnas(x, y, actuales)
+        aic_act = mejor["aic"]
+        camino.append((0, "inicio", "todas", aic_act))
+        paso = 1
+        mejorando = True
+        while mejorando and len(actuales) > 0:
+            mejorando = False
+            mejor_aic, mejor_var, mejor_modelo = aic_act, None, None
+            for v in actuales:
+                prueba = [u for u in actuales if u != v]
+                m = _ajustar_ols_columnas(x, y, prueba)
+                if m["aic"] < mejor_aic - 1e-9:
+                    mejor_aic, mejor_var, mejor_modelo = m["aic"], v, m
+            if mejor_var is not None:
+                actuales = [u for u in actuales if u != mejor_var]
+                aic_act = mejor_aic
+                mejor = mejor_modelo
+                camino.append((paso, "−", f"x^{mejor_var}", aic_act))
+                paso += 1
+                mejorando = True
+
+    # Modelo final
+    beta = mejor["beta"]
+    indices = mejor["indices"]
+    y_hat = mejor["y_hat"]
+    r2 = mejor["r2"]; r2_adj = mejor["r2_adj"]; rmse = mejor["rmse"]
+    aic = mejor["aic"]; bic = mejor["bic"]
+
+    # Ecuación
+    terminos = [f"{beta[0]:.6f}"]
+    for j, k in enumerate(indices, start=1):
+        c = beta[j]
+        signo = "+" if c >= 0 else "−"
+        pot = "x" if k == 1 else f"x^{k}"
+        terminos.append(f"{signo} {abs(c):.6f}·{pot}")
+    params = "y = " + " ".join(terminos) if len(terminos) > 1 else f"y = {beta[0]:.6f}"
+
+    idx = np.argsort(x)
+    curva_regresion = {
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
+        "tipo": f"Stepwise {direccion} · grado máx {g}",
+        "params": params,
+        "r_squared": float(r2),
+    }
+
+    # Camino de selección
+    lineas_camino = []
+    for (paso_i, accion, var, a) in camino:
+        if paso_i == 0:
+            lineas_camino.append(f"# Paso 0   inicio       {var:<10}  AIC = {_fmt_aic(a)}")
+        else:
+            lineas_camino.append(f"# Paso {paso_i:<2}  {accion} {var:<10}  AIC = {_fmt_aic(a)}")
+
+    # Tabla de coeficientes finales
+    nombres = ["b0"] + [("x" if k == 1 else f"x^{k}") for k in indices]
+    filas = [f"# {nombres[j]:<6} {beta[j]:10.6f}" for j in range(len(beta))]
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN STEPWISE ({direccion})
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# Grado máx = {g}
+# Variables seleccionadas : {", ".join(('x' if k==1 else f'x^{k}') for k in indices) or 'ninguna'}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
+# ─── Camino de selección (criterio AIC) ─────
+{chr(10).join(lineas_camino)}
+# ─── Coeficientes finales ───────────────────
+{chr(10).join(filas)}
+# ─── Nota ───────────────────────────────────
+# AIC penaliza complejidad: menor AIC = mejor balance
+# ajuste/complejidad. Cada paso añade (Forward) o quita
+# (Backward) la variable que más reduce el AIC.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_multiple(x, y):
+    """Regresión Lineal Múltiple (OLS) — modo D: matriz desde la casilla."""
+    global curva_regresion
+    from scipy import stats as st
+
+    # 1) Intentar modo múltiple desde la casilla
+    X_mat, y_vec, nombres = _parsear_casilla_multicol()
+
+    if X_mat is None or X_mat.shape[1] < 2:
+        # Fallback: usar sólo x, y del despachador (modo 2 columnas)
+        X_mat = np.asarray(x, float).reshape(-1, 1)
+        y_vec = np.asarray(y, float)
+        nombres = ["X1", "y"]
+        messagebox.showinfo(
+            "Aviso",
+            "Modo Múltiple necesita ≥3 columnas en la casilla (X1 … Xp, y).\n"
+            "Se ajustará con una sola variable (equivale a OLS simple)."
+        )
+
+    n, p = X_mat.shape
+    if n <= p + 1:
+        raise ValueError(
+            f"Se necesitan más de {p+1} filas para {p} predictores."
+        )
+
+    # 2) Ajuste OLS
+    X = np.column_stack([np.ones(n), X_mat])
+    beta, *_ = np.linalg.lstsq(X, y_vec, rcond=None)
+    y_hat = X @ beta
+
+    resid = y_vec - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y_vec - y_vec.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - (p + 1)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+    sigma2 = ss_res / dof if dof > 0 else float("nan")
+
+    # 3) Covarianza de coeficientes y estadísticos
+    try:
+        cov = sigma2 * np.linalg.inv(X.T @ X)
+        se = np.sqrt(np.diag(cov))
+    except np.linalg.LinAlgError:
+        se = np.full(p + 1, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t_val = beta / se
+    p_val = 2.0 * st.t.sf(np.abs(t_val), dof) if dof > 0 else np.full(p + 1, np.nan)
+    t_crit = st.t.ppf(0.975, dof) if dof > 0 else float("nan")
+    ic_lo = beta - t_crit * se
+    ic_hi = beta + t_crit * se
+
+    # 4) F global
+    if dof > 0 and ss_tot > 0:
+        F = ((ss_tot - ss_res) / p) / (ss_res / dof)
+        pF = st.f.sf(F, p, dof)
+    else:
+        F, pF = float("nan"), float("nan")
+
+    # 5) AIC / BIC
+    k = p + 1
+    ss_res_ef = ss_res if ss_res > 1e-10 * ss_tot else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k - 2 * ll
+        bic = k * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k
+        bic = -1e6 + k * np.log(n)
+
+    # 6) VIF (multicolinealidad) — excluye intercepto
+    vif = []
+    for j in range(p):
+        otros = [i for i in range(p) if i != j]
+        if not otros:
+            vif.append(1.0)
+            continue
+        Xj = X_mat[:, otros]
+        Xj1 = np.column_stack([np.ones(n), Xj])
+        bj, *_ = np.linalg.lstsq(Xj1, X_mat[:, j], rcond=None)
+        rj = X_mat[:, j] - Xj1 @ bj
+        ss_r = float(rj @ rj)
+        ss_t = float(((X_mat[:, j] - X_mat[:, j].mean()) ** 2).sum())
+        r2j = 1.0 - ss_r / ss_t if ss_t > 0 else 0.0
+        vif.append(1.0 / (1.0 - r2j) if r2j < 1.0 else float("inf"))
+
+    # 7) Ecuación
+    terminos = [f"{beta[0]:.6f}"]
+    for j in range(p):
+        c = beta[j + 1]
+        signo = "+" if c >= 0 else "−"
+        terminos.append(f"{signo} {abs(c):.6f}·{nombres[j]}")
+    params = "y = " + " ".join(terminos)
+
+    # 8) Gráfico: y_real vs y_predicho + diagonal y=x
+    #    Se dibuja como una "curva" en el plot usando (x_plot, y_plot)
+    #    = (y_hat, y_real) — la diagonal de referencia la añadimos en replot.
+    curva_regresion = {
+        "x": list(map(float, y_hat)),          # eje X = predicho
+        "y": list(map(float, y_vec)),          # eje Y = real
+        "tipo": "Múltiple OLS · y real vs y predicho",
+        "params": params,
+        "r_squared": float(r2),
+        "es_multiple": True,                    # ← marca para replot
+        "es_scatter": True,                     # ← replot debe pintar scatter, no línea
+        "y_pred": list(map(float, y_hat)),
+        "y_real": list(map(float, y_vec)),
+    }
+
+    # 9) Reporte
+    filas = []
+    nombres_coef = ["b0"] + nombres[:-1]
+    for j in range(p + 1):
+        filas.append(
+            f"# {nombres_coef[j]:<6} {beta[j]:10.6f} {se[j]:10.6f} "
+            f"{t_val[j]:9.3f} {p_val[j]:10.3e} "
+            f"[{ic_lo[j]:.4f}, {ic_hi[j]:.4f}]"
+        )
+
+    filas_vif = []
+    for j in range(p):
+        v = vif[j]
+        vtxt = "∞" if np.isinf(v) else f"{v:.3f}"
+        alerta = "  ⚠ colinealidad alta" if v > 10 else ""
+        filas_vif.append(f"# {nombres[j]:<6} VIF = {vtxt}{alerta}")
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN LINEAL MÚLTIPLE (OLS)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# n        = {n}    predictores = {p}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# F({p},{dof}) = {F:.4f}   p = {pF:.3e}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
+# ─── Coeficientes ───────────────────────────
+#        β          SE         t          p          IC95% [lo, hi]
+{chr(10).join(filas)}
+# ─── Multicolinealidad (VIF) ────────────────
+{chr(10).join(filas_vif)}
+# ─── Nota ───────────────────────────────────
+# VIF > 10 indica colinealidad alta entre predictores.
+# En el plot: y real vs y predicho (ideal = diagonal).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_bayesiana(x, y):
+    """Regresión Bayesiana (Bayesian Ridge) con banda de incertidumbre."""
+    global curva_regresion
+    from sklearn.linear_model import BayesianRidge
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para Bayesiana.")
+
+    # Estandarizar X (no y) para estabilidad numérica
+    scaler = StandardScaler(with_mean=True, with_std=True)
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = BayesianRidge(
+        compute_score=True,
+        max_iter=500,
+        tol=1e-6,
+    )
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Coeficientes en escala original
+    coef_std = model.coef_[0]
+    coef_orig = coef_std / scaler.scale_[0]
+    b0_orig = float(model.intercept_ - coef_orig * scaler.mean_[0])
+
+    # Incertidumbre de los coeficientes (varianza posterior)
+    # model.coef_ ~ N(media, sigma2) donde sigma2 = 1/lambda_post
+    # Usamos la traza de la covarianza posterior si está disponible.
+    # BayesianRidge NO expone la covarianza directamente; aproximamos con
+    # la varianza del coeficiente estandarizado dividida por scale^2.
+    # (Aproximación estándar; para exactitud total haría falta la Hessiana.)
+    try:
+        cov_post = np.linalg.inv(model.sigma_ * 0)  # placeholder
+    except Exception:
+        pass
+
+    # Intervalo creíble del 95% (aproximación normal asintótica)
+    # desviación estándar del coef estandarizado ≈ sqrt(1 / (alpha * ||X||^2))
+    alpha_post = float(model.alpha_)   # precisión del ruido
+    lambda_post = float(model.lambda_) # precisión de los coeficientes
+    # Aproximación de la varianza de β_j: 1 / lambda_post (posterior)
+    sigma_beta = np.sqrt(1.0 / lambda_post) if lambda_post > 0 else float("nan")
+    sigma_beta_orig = sigma_beta / scaler.scale_[0]
+    z95 = 1.959964
+    ic_lo = coef_orig - z95 * sigma_beta_orig
+    ic_hi = coef_orig + z95 * sigma_beta_orig
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC (aproximados)
+    k = 2
+    if ss_res > 1e-10 * ss_tot if ss_tot > 0 else False:
+        ll = n * np.log(ss_res / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k - 2 * ll
+        bic = k * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k
+        bic = -1e6 + k * np.log(n)
+
+    # Banda de incertidumbre (percentiles de la predicción)
+    # Aproximación: y ± z95 * sqrt(sigma2_ruido + varianza_coef * x²)
+    sigma2_ruido = 1.0 / alpha_post if alpha_post > 0 else 0.0
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = (xs - scaler.mean_[0]) / scaler.scale_[0]
+    y_sig = b0_orig + coef_orig * xs
+    # varianza de la predicción: ruido + varianza del coef
+    var_pred = sigma2_ruido + (sigma_beta_orig * xs) ** 2
+    y_lo = y_sig - z95 * np.sqrt(np.maximum(var_pred, 0))
+    y_hi = y_sig + z95 * np.sqrt(np.maximum(var_pred, 0))
+
+    # Ecuación
+    signo = "+" if coef_orig >= 0 else "−"
+    params = f"y = {b0_orig:.6f} {signo} {abs(coef_orig):.6f}·x"
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, y_sig[idx])),
+        "tipo": "Bayesiana (Bayesian Ridge)",
+        "params": params,
+        "r_squared": float(r2),
+        "es_bayesiana": True,
+        "y_lo": list(map(float, y_lo[idx])),
+        "y_hi": list(map(float, y_hi[idx])),
+        "hiperparams": {"alpha": alpha_post, "lambda": lambda_post},
+    }
+
+    # Reporte
+    def _fmt_ic(lo, hi):
+        return f"[{lo:.6f}, {hi:.6f}]"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN BAYESIANA (Bayesian Ridge)
+# ═══════════════════════════════════════════
+# Ecuación : {params}
+# n        = {n}
+# R²       = {r2:.6f}
+# R² adj   = {r2_adj:.6f}
+# RMSE     = {rmse:.6f}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
+# ─── Hiperparámetros aprendidos ─────────────
+# α (precisión del ruido)       = {alpha_post:.6f}
+# λ (precisión de coeficientes) = {lambda_post:.6f}
+# σ² ruido = {sigma2_ruido:.6f}
+# ─── Coeficientes (posterior) ──────────────
+#        media          σ         IC95% creíble
+# b0 {b0_orig:11.6f} {sigma_beta_orig:10.6f}  {_fmt_ic(b0_orig - z95*sigma_beta_orig, b0_orig + z95*sigma_beta_orig)}
+# x  {coef_orig:11.6f} {sigma_beta_orig:10.6f}  {_fmt_ic(ic_lo, ic_hi)}
+# ─── Nota ───────────────────────────────────
+# Intervalo creíble: con 95% de probabilidad, el
+# coeficiente verdadero está dentro del rango.
+# La banda gris en el plot muestra esta incertidumbre.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+
 
 
 
@@ -2672,8 +4248,13 @@ def cmd_quitar_regresion():
     curva_regresion = None
     replot()
 
-
-
+def cmd_quitar_clasificacion():
+    global curva_clasificacion
+    if curva_clasificacion is None:
+        messagebox.showinfo("Aviso", "No hay clasificación que borrar")
+        return
+    curva_clasificacion = None
+    replot()
 
 
 
@@ -2807,6 +4388,42 @@ def _parsear_casilla_datos():
         return None, None
     return np.asarray(xs, dtype=float), np.asarray(ys, dtype=float)
 
+def _parsear_casilla_multicol():
+    """
+    Lee la casilla de datos y devuelve (X, y, nombres) donde:
+      - X: ndarray (n, p) con las p primeras columnas
+      - y: ndarray (n,)   con la última columna
+      - nombres: lista de nombres de columnas ["X1", ..., "Xp", "y"]
+    Devuelve (None, None, None) si hay error o menos de 3 columnas.
+    Usa el mismo criterio que _parsear_casilla_datos: reemplaza , y ; por espacio.
+    """
+    try:
+        texto = casilla_datos.get("1.0", tk.END).strip()
+        if not texto:
+            return None, None, None
+        filas = []
+        for linea in texto.splitlines():
+            linea = linea.strip()
+            if not linea or linea.startswith("#"):
+                continue
+            partes = linea.replace(",", " ").replace(";", " ").split()
+            if len(partes) < 3:
+                return None, None, None
+            filas.append([float(p) for p in partes])
+        if not filas:
+            return None, None, None
+        ncols = len(filas[0])
+        if any(len(f) != ncols for f in filas):
+            raise ValueError("Todas las filas deben tener el mismo número de columnas.")
+        arr = np.asarray(filas, dtype=float)
+        X = arr[:, :-1]
+        y = arr[:, -1]
+        nombres = [f"X{i+1}" for i in range(X.shape[1])] + ["y"]
+        return X, y, nombres
+    except Exception as e:
+        messagebox.showerror("Error", f"No se pudo parsear la matriz:\n{e}")
+        return None, None, None
+    
 def _reporte_test(titulo, lineas, alpha=None):
     """Escribe un reporte uniforme en casilla_comnt."""
     alpha_txt = f"# Nivel α:        {alpha}\n" if alpha is not None else ""
@@ -5052,6 +6669,161 @@ def _prnt_aviso():
     casilla_comnt.insert(tk.END, aviso)
     casilla_comnt.see(tk.END)
 
+
+
+
+
+
+
+
+
+
+
+
+def aplicar_clasificacion():
+    """Despachador de clasificadores."""
+    metodo = cmb_clf.get().strip()
+    if metodo in ("", "Método"):
+        return
+    if not datos_x_orig or not datos_y_orig:
+        messagebox.showwarning("Aviso", "Carga datos primero")
+        return
+
+    x = np.asarray(datos_x_orig, dtype=float)
+    y = np.asarray(datos_y_orig)
+
+    try:
+        if metodo == "KNN":                  clf_knn(x, y)
+        # futuros: elif metodo == "Naive Bayes": clf_naive_bayes(x, y)
+        else:
+            messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
+    except Exception as e:
+        messagebox.showerror("Error", f"Clasificación falló:\n{e}")
+
+
+def clf_knn(x, y):
+    """Clasificador K-Nearest Neighbors."""
+    global curva_clasificacion
+    from sklearn.neighbors import KNeighborsClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix, classification_report)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    # Detectar clases
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    k = max(1, int(k_clf_var.get()))
+    if k > n:
+        raise ValueError(f"k={k} no puede ser mayor que n={n}.")
+    weights = weights_clf_var.get().strip() or "uniform"
+
+    # Estandarizar X (KNN sensible a escala)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = KNeighborsClassifier(n_neighbors=k, weights=weights)
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # Validación cruzada opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                KNeighborsClassifier(n_neighbors=k, weights=weights),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"KNN clasificador (k={k}, pesos={weights})",
+        "accuracy": float(acc),
+        "es_knn_clf": True,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN KNN
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# KNN clasifica por voto mayoritario de los k vecinos.
+# k pequeño → fronteras complejas (sobreajuste).
+# k grande  → fronteras suaves (subajuste).
+# CV 5-fold da una estimación más honesta del rendimiento.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 # ======================================================================================================================= layout
 
 frm_ports = ttk.LabelFrame(root, text=" Serial")
@@ -5061,54 +6833,74 @@ frm_parms = ttk.LabelFrame(root, text=" Parámetros")
 frm_parms.pack(fill="x", side="top", padx=(4,4), pady=(2,2))
 
 main = tk.Frame(root, bg="#333333")
-main.pack(fill="both", side="top", expand=True, padx=(2,2), pady=(2,2))
+main.pack(fill="both", side="top", expand=True, padx=(4,4), pady=(2,2))
 
-frm_botns = ttk.LabelFrame(main, width=150, text=" Control")
-frm_botns.pack(side="left", fill="y", expand=False, padx=(2,2), pady=(2,2))
+frm_botns = ttk.LabelFrame(main, width=50, text=" Control")
+frm_botns.pack(side="left", fill="y", expand=False, padx=(0,2), pady=(2,2))
 
 frm_plots = ttk.LabelFrame(main, text=" Plots")
-frm_plots.pack(side="left", fill="both", expand=True, padx=(4,4), pady=(2,2))
+frm_plots.pack(side="left", fill="both", expand=True, padx=(2,2), pady=(2,2))
 
-frm_montr = ttk.LabelFrame(main, width=250, text="Monitor")
-frm_montr.pack(side="left", fill="y", padx=(2, 4), pady=(2,2))
+frm_montr = ttk.LabelFrame(main, width=275, text="Monitor")
+frm_montr.pack(side="left", fill="y", padx=(2, 0), pady=(2,2))
 frm_montr.pack_propagate(False)
 
 frm_sistm = ttk.LabelFrame(root, text=" Sistema")
 frm_sistm.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
 
-# ===============================================================
-
+# =============================================================== frame botones
+ 
 frm_btncmd = ttk.LabelFrame(frm_botns, text=" Observar")
 frm_btncmd.pack(side="top", fill="x", padx=(4,4), pady=(0,4))
 
-frm_tests = ttk.LabelFrame(frm_botns, text="Tests")
-frm_tests.pack(side="top", fill="both", expand=False, padx=(0,0), pady=(1,0))
+frm_playa = tk.Frame(frm_btncmd, width=10)
+frm_playa.pack(side="top", fill="x")
+
+frm_playb = tk.Frame(frm_btncmd, width=10)
+frm_playb.pack(side="top", fill="x")
+
+frm_playc = tk.Frame(frm_btncmd, width=10)
+frm_playc.pack(side="top", fill="x")
+
+frm_playd = tk.Frame(frm_btncmd, width=16)
+
+frm_stats  = ttk.LabelFrame(frm_botns, text=" Estadísticos")
+frm_stats.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
+
+frm_tests  = ttk.LabelFrame(frm_botns, text="Tests")
+frm_tests.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(1,0))
+
+frm_frmtst = ttk.Frame(frm_tests)
+frm_frmtst.pack(side="top", padx=(1,0), pady=(1,1), fill="x")
 
 frm_filtro = ttk.LabelFrame(frm_botns, text=" Filtros")
 frm_filtro.pack(side="top", fill="x", padx=(4,4), pady=(2,2))
 
-frm_stats = ttk.LabelFrame(frm_botns, text=" Estadísticos")
-frm_stats.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
+frm_fit    = ttk.LabelFrame(frm_botns, text=" Ajuste")
+frm_fit.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(2,2))
 
-frm_fit = ttk.LabelFrame(frm_botns, text=" Ajuste")
-frm_fit.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
+frm_adj    = tk.Frame(frm_fit, width=10)
+frm_adj.pack(side="top", padx=(1,0), fill="x")
 
-frm_clean = ttk.LabelFrame(frm_botns, text="Limpiar")
+frm_clf = ttk.LabelFrame(frm_botns, text=" Clasificación")
+frm_clf.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
+
+frm_clean  = ttk.LabelFrame(frm_botns, text="Limpiar")
 frm_clean.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
 
 # ===============================================================
 
 frm_file = ttk.Frame(frm_filtro)
-frm_file.pack(side="top", fill="x", padx=(4,4), pady=(1,1))
+frm_file.pack(side="top", fill="x", padx=(0,0), pady=(1,1))
 
 frm_wncmb = tk.Frame(frm_filtro)
-frm_wncmb.pack(side="top", fill="x", pady=(4,5), padx=(1,1))
+frm_wncmb.pack(side="top", fill="x", pady=(4,5), padx=(1,0))
 
 frm_ventana = tk.Frame(frm_filtro)
-frm_ventana.pack(side="top", fill="x", pady=(5,5), padx=(1,1))
+frm_ventana.pack(side="top", fill="x", pady=(5,0), padx=(1,0))
 
 frm_orden = tk.Frame(frm_filtro)
-frm_orden.pack(side="top", fill="x", pady=(5,5), padx=(1,1))
+frm_orden.pack(side="top", fill="x", pady=(5,0), padx=(1,0))
 
 # ===============================================================
 
@@ -5266,30 +7058,15 @@ btn_onda.pack(side="left", fill="x", padx=(5,1), pady=(1,1))
 
 # ================================================================================================================================================ botones medición 📏
 
-frm_playa = tk.Frame(frm_btncmd, width=10)
-frm_playa.pack(side="top")
-
-frm_playb = tk.Frame(frm_btncmd, width=10)
-frm_playb.pack(side="top")
-
-frm_playc = tk.Frame(frm_btncmd, width=10)
-frm_playc.pack(side="top")
-
-frm_playd = tk.Frame(frm_btncmd, width=10)
-frm_playd.pack(side="top")
-
-frm_playe = tk.Frame(frm_btncmd, width=10)
-frm_playe.pack(side="top")
-
-btn_play = tk.Button(frm_playa, text="▶ Play", width=12, bg="#2ecc71", activebackground="#27ae60", command=toggle_grabacion, state="disabled")
+btn_play = tk.Button(frm_playa, text="▶ Play", width=13, bg="#2ecc71", activebackground="#27ae60", command=toggle_grabacion, state="disabled")
 btn_play.pack(padx=(1,1), pady=(4,2), side="left")
 
 btn_playa = tk.Button(frm_playa, text=" ⏸️ ", width=4, bg="#2ecc71", activebackground="#27ae60", command=cmd_single_rec, state="disabled")
-btn_playa.pack(padx=(1,1), pady=(4,2), side="right")
+btn_playa.pack(padx=(1,1), pady=(4,2), side="right", fill="x")
 
 btn_dona = tk.Button(frm_playb, text=" Ayudar ", width=16, anchor="w", font=("Arial", 10, "bold"),
                      command=lambda: mostrar_qr(contenido="DA3Q9SGF7QYk8LQtSTxBTeKYRy3Jp9mJgt", titulo=" DOGE Coin :"),)
-btn_dona.pack(padx=(1,1), pady=(2,2), side="top")
+btn_dona.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
 
 btn_guardar = tk.Menubutton(frm_playb, text=" Guardar", width=16, anchor="w", font=("Arial", 10, "bold"), bg="#ecf0f1", relief="raised")
 btn_guardar.pack(side="top", padx=(1,1), pady=(2,2), fill="x")
@@ -5303,37 +7080,60 @@ mnu_guardar.add_separator()
 mnu_guardar.add_command(label="Exportar reportes de tests", command=cmd_exportar_tests)
 
 btn_open = tk.Button(frm_playb, text=" Abrir ", width=16, anchor="w", font=("Arial", 10, "bold"), command=cmd_abrir_espectro)
-btn_open.pack(padx=(1,1), pady=(2,2))
+btn_open.pack(padx=(1,1), pady=(2,2), fill="x")
 
-lbl_archivo_actual = tk.Label(frm_playc, text=" 📁 ", width=16, bg="#333333", fg="#ecf0f1", font=fnt, wraplength=100, justify="left")
-lbl_archivo_actual.pack(side="top", padx=(4,2), pady=(1, 1))
+lbl_archivo_actual = tk.Label(frm_playb, text=" 📁 ", width=16, bg="#333333", fg="#ecf0f1", font=fnt, wraplength=100, justify="left")
+lbl_archivo_actual.pack(side="top", padx=(4,2), pady=(1, 1), fill="x")
 
 def _al_cambiar_tiplot(event=None):
     seleccion = cmb_tiplot.get()
     mapa = dict(tipos_grafico)
     tip = mapa.get(seleccion, " Linea")
     if tip == "hist":
-        frm_bins.pack(side="left", padx=(4, 4), pady=(0, 0))
+        frm_playd.pack(side="top", padx=(4, 4), pady=(0, 0))
     else:
-        frm_bins.pack_forget() 
+        frm_playd.pack_forget() 
 
-cmb_tiplot = ttk.Combobox(frm_playd, values= [nombre for nombre, _ in tipos_grafico], width=11, state="readonly", font=fnt)
+cmb_tiplot = ttk.Combobox(frm_playc, values= [nombre for nombre, _ in tipos_grafico], width=11, state="readonly", font=fnt)
 cmb_tiplot.set(" Línea")
 cmb_tiplot.pack(side="left",  padx=(1,1), pady=5)
 cmb_tiplot.bind("<<ComboboxSelected>>", _al_cambiar_tiplot)
 
-btn_applot = tk.Button(frm_playd, text=" 🚀", width=3, font=fnt, command=aplicarplot, state="normal") #activebackground="white", 
-btn_applot.pack(padx=(1,1), pady=(1,1), side="right")
+btn_applot = tk.Button(frm_playc, text=" 🚀", width=4, font=fnt, command=aplicarplot, state="normal") #activebackground="white", 
+btn_applot.pack(padx=(1,1), pady=(1,0), side="right", fill="x")
 
-frm_bins = tk.Frame(frm_playe, width=10)
-#frm_bins.pack(side="top")
+tk.Label(frm_playd, text="Bins:", font=fnt, width=6, anchor="w").pack(side="left", padx=(0, 2), fill="x")
+tk.Spinbox(frm_playd, from_=2, to=25, increment=1, width=8, font=fnt, justify="right", textvariable=bins_hist_var).pack(side="right", padx=(4, 0))
 
+# ================================================================================================================================================ botones stats
 
+btn_stats = tk.Button(frm_stats, text=" Estimar ", width=16, anchor="e", font=fnt, command=cmd_estadisticos)
+btn_stats.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
 
-tk.Label(frm_bins, text="Bins:", font=fnt).pack(side="left", padx=(8, 2))
-spn_bins = tk.Spinbox(frm_bins, from_=2, to=25, increment=1, width=5, font=fnt, justify="right", textvariable=bins_hist_var)
-spn_bins.pack(side="left", padx=(0, 4))
+# ================================================================================================================================================ botones tests
 
+cmb_tests = ttk.Combobox(frm_frmtst, values= tipo_tests, state="readonly", width=16, font=fnt, justify="left")
+cmb_tests.set(" Test")
+cmb_tests.pack(side="top", padx=(1, 0), fill="x")
+
+frm_tsta = tk.Frame(frm_tests, width=14)
+frm_tsta.pack(side="top", fill="x")
+
+tk.Label(frm_tsta, text="α:", width=5, font=fnt, anchor="w").pack(side="left", padx=(1, 1))
+
+cmb_alpha = ttk.Combobox(frm_tsta, state="readonly", width=5, values=["0.01", "0.05", "0.10"], font=fnt)
+cmb_alpha.set("0.05")
+cmb_alpha.pack(side="left", padx=(1, 4))
+
+def _sync_alpha(event=None):
+    try:
+        alpha_var.set(float(cmb_alpha.get()))
+    except ValueError:
+        pass
+cmb_alpha.bind("<<ComboboxSelected>>", _sync_alpha)
+
+btn_test = tk.Button(frm_tsta, text=" 🚀 ", width=4, anchor="c", font=fnt, command=cmd_tst)
+btn_test.pack(side="right", padx=(4, 0), pady=(1,1), fill="x")
 
 # ================================================================================================================================================ botones filtro
 
@@ -5467,31 +7267,31 @@ def _leer_gaussianas_de_filas():
     return len(semillas), semillas
 
 frm_ftr = tk.Frame(frm_file, width=10)
-frm_ftr.pack(side="top")
+frm_ftr.pack(side="top", padx=(0,0), fill="x")
 
 cmb_filtros = ttk.Combobox(frm_ftr, values=filtros, width=10, state="readonly", font=fnt)
 cmb_filtros.set(" Filtro")
-cmb_filtros.pack(side="left", padx=(5,1), pady=(1,1) )
+cmb_filtros.pack(side="left", padx=(0,0), pady=(1,1), fill="x")
 cmb_filtros.bind("<<ComboboxSelected>>", _al_cambiar_filtro)
 
-btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=3, font=fnt, command=aplicar, state="normal") #activebackground="white", 
-btn_apfiltro.pack(padx=(5,1), pady=(1,1), side="right")
+btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=4, font=fnt, command=aplicar, state="normal") #activebackground="white", 
+btn_apfiltro.pack(padx=(0,0), pady=(1,1), side="right")
 
 frm_wina = tk.Frame(frm_file, width=10)
-frm_wina.pack(side="top")
+frm_wina.pack(side="top", padx=(0,0), fill="x")
 
-tk.Label(frm_wina, text=" Ventana:", width=10, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1,1))
+tk.Label(frm_wina, text=" Ventana:", width=10, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1,1), fill="x")
 
 spn_ventana = tk.Spinbox(frm_wina, from_=1, to=20, increment=1, width=4, font=fnt, justify="right", textvariable=ventana_var)
-spn_ventana.pack(side="right", padx=(5, 1), pady=(1,1), fill="x")
+spn_ventana.pack(side="right", padx=(1, 0), pady=(1,1))
 
 frm_winb = tk.Frame(frm_file, width=10)
-frm_winb.pack(side="top")
+frm_winb.pack(side="top", fill="x")
 
-tk.Label(frm_winb, text=" Orden:", width=10, font=fnt, anchor="w").pack(side="left", padx=(1,1), pady=(1,1))
+tk.Label(frm_winb, text=" Orden:", width=10, font=fnt, anchor="w").pack(side="left", padx=(0,1), pady=(1,1))
 
 spn_orden = tk.Spinbox(frm_winb, from_=1, to=5, increment=1, width=4, font=fnt, justify="right", textvariable=orden_var)
-spn_orden.pack(side="right", padx=(5, 1), pady=(1,1))
+spn_orden.pack(side="right", padx=(1, 0), pady=(1,1))
 
 frm_kernel = tk.Frame(frm_file, width=10)
 tk.Label(frm_kernel, text=" Kernel:", width=8, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1, 1))
@@ -5568,78 +7368,188 @@ def _crear_filas_gauss():
         gauss_filas.append((va, vmu, vsig))
 
 
-# ================================================================================================================================================ botones stats
 
-btn_stats = tk.Button(frm_stats, text=" Estimar ", width=15, anchor="e", font=fnt, command=cmd_estadisticos)
-btn_stats.pack(padx=(1,1), pady=(2,2), side="top")
 
 # ================================================================================================================================================ botones ajuste ⚙️
 
-def _al_cambiar_reg(event=None):
-    """Muestra opciones (grado/α/ρ) según el método elegido."""
-    metodo = cmb_reg.get().strip()
 
-    # Grado y α: Ridge, Lasso, Elastic Net
-    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
-        frm_reg_opts.pack(side="top", fill="x", pady=(2, 0))
-    else:
-        frm_reg_opts.pack_forget()
 
-    # ρ (l1_ratio): sólo Elastic Net
-    if metodo == "Elastic Net":
-        ent_reg_l1ratio.pack(side="left", padx=(0, 4))
-    else:
-        ent_reg_l1ratio.pack_forget()
-
-frm_adj = tk.Frame(frm_fit, width=10)
-frm_adj.pack(side="top")
-
-cmb_ajuste = ttk.Combobox(frm_adj, values=tipo_ajuste, state="readonly", width=10, font=fnt)
+cmb_ajuste = ttk.Combobox(frm_adj, values=tipos_ajuste, state="readonly", width=10, font=fnt)
 cmb_ajuste.set(" Ajuste ")
-cmb_ajuste.pack(side="left", padx=(1,1))
- 
-btn_ajustar = tk.Button(frm_adj, text=" 🚀 ", width=3, anchor="e", font=fnt, command=ajustar_curva)
-btn_ajustar.pack(side="right", padx=(1,1), pady=(1,1))
+cmb_ajuste.pack(side="left", padx=(1,0), fill="x")
+
+btn_ajustar = tk.Button(frm_adj, text=" 🚀 ", width=4, anchor="e", font=fnt, command=ajustar_curva)
+btn_ajustar.pack(side="right", padx=(1,0), pady=(1,1))
 
 # ── Combo de regresión (oculto por defecto; aparece al elegir "Lineal") ──
 frm_reg_extra = tk.Frame(frm_fit, width=10)
 # ⚠️ NO se empaca aquí; se muestra/oculta dinámicamente.
 
-cmb_reg = ttk.Combobox(frm_reg_extra, values=tipos_regresion,
+# ── Fila 1: combo + botón 🚀 ──
+frm_reg_fila1 = tk.Frame(frm_reg_extra)
+frm_reg_fila1.pack(side="top", fill="x")
+
+cmb_reg = ttk.Combobox(frm_reg_fila1, values=tipos_regresion,
                        state="readonly", width=10, font=fnt)
 cmb_reg.set(" Método ")
 cmb_reg.pack(side="left", padx=(1,1))
 
-btn_reg = tk.Button(frm_reg_extra, text=" 🚀 ", width=3, anchor="e",
+btn_reg = tk.Button(frm_reg_fila1, text=" 🚀 ", width=3, anchor="e",
                     font=fnt, command=aplicar_regresion)
 btn_reg.pack(side="right", padx=(1,1), pady=(1,1))
 
+# ── Fila 2: opciones dinámicas (G, α, ρ, ε, Umbral, Dir, τ, Nudos, G.Spl, Kernel, C, ...) ──
+frm_reg_opts = tk.Frame(frm_reg_extra)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta con after=frm_reg_fila1.
 
 
 
-# ── Opciones dinámicas (grado + α) — ocultas salvo para métodos regularizados ──
+
+
+
+
+
+
+
+l1_ratio_var = tk.DoubleVar(value=0.5)
+epsilon_reg_var = tk.DoubleVar(value=1.35)
+umbral_reg_var = tk.DoubleVar(value=0.0)   # 0 = auto (mediana)
+tau_reg_var = tk.DoubleVar(value=0.5)
+nudos_spline_var = tk.IntVar(value=5)
+grado_spline_var = tk.IntVar(value=3)
+kernel_svr_var = tk.StringVar(value="rbf")
+c_svr_var = tk.DoubleVar(value=1.0)
+eps_svr_var = tk.DoubleVar(value=0.1)
+k_knn_var = tk.IntVar(value=5)
+weights_knn_var = tk.StringVar(value="uniform")
+alpha_poisson_var = tk.DoubleVar(value=1e-4)
+
+
+# ── Opciones dinámicas (grado, α, ρ) — ocultas salvo para métodos que apliquen ──
 frm_reg_opts = tk.Frame(frm_reg_extra)
 # ⚠️ NO se empaca aquí; se muestra/oculta dinámicamente.
 
-tk.Label(frm_reg_opts, text="G:", font=fnt).pack(side="left", padx=(4, 1))
-spn_reg_grado = tk.Spinbox(frm_reg_opts, from_=1, to=10, increment=1,
+# — Grado (para Ridge/Lasso/Elastic Net/Polinomial) —
+frm_reg_g = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_g, text="G:", font=fnt).pack(side="left", padx=(4, 1))
+spn_reg_grado = tk.Spinbox(frm_reg_g, from_=1, to=10, increment=1,
                             width=3, font=fnt, justify="right",
                             textvariable=grado_reg_var)
 spn_reg_grado.pack(side="left", padx=(0, 6))
 
-tk.Label(frm_reg_opts, text="α:", font=fnt).pack(side="left", padx=(0, 1))
-ent_reg_alpha = tk.Entry(frm_reg_opts, textvariable=alpha_reg_var, width=6, font=fnt, justify="right")
+# — Alpha (Ridge/Lasso/Elastic Net) —
+frm_reg_alpha = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_alpha, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_alpha = tk.Entry(frm_reg_alpha, textvariable=alpha_reg_var,
+                          width=6, font=fnt, justify="right")
 ent_reg_alpha.pack(side="left", padx=(0, 4))
 
-l1_ratio_var = tk.DoubleVar(value=0.5)
-
-# — contenedor para ρ (para poder ocultarlo entero) —
+# — ρ / l1_ratio (Elastic Net) —
 frm_reg_l1 = tk.Frame(frm_reg_opts)
 # ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
 tk.Label(frm_reg_l1, text="ρ:", font=fnt).pack(side="left", padx=(0, 1))
 ent_reg_l1ratio = tk.Entry(frm_reg_l1, textvariable=l1_ratio_var,
                             width=5, font=fnt, justify="right")
 ent_reg_l1ratio.pack(side="left", padx=(0, 4))
+
+# — ε / epsilon (Huber) —
+frm_reg_eps = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_eps, text="ε:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_eps = tk.Entry(frm_reg_eps, textvariable=epsilon_reg_var,
+                        width=5, font=fnt, justify="right")
+ent_reg_eps.pack(side="left", padx=(0, 4))
+
+# — Umbral (Logística) —
+frm_reg_umbral = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_umbral, text="Umbral:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_umbral = tk.Entry(frm_reg_umbral, textvariable=umbral_reg_var,
+                            width=6, font=fnt, justify="right")
+ent_reg_umbral.pack(side="left", padx=(0, 4))
+
+# — Dirección (Stepwise) —
+frm_reg_dir = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_dir, text="Dir:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_dir = ttk.Combobox(frm_reg_dir, values=["Forward", "Backward"],
+                            state="readonly", width=8, font=fnt)
+cmb_reg_dir.set("Forward")
+cmb_reg_dir.pack(side="left", padx=(0, 4))
+
+# — τ / cuantil (Quantile Regression) —
+frm_reg_tau = tk.Frame(frm_reg_opts)
+# ⚠️ NO se empaca aquí; _al_cambiar_reg lo muestra/oculta.
+tk.Label(frm_reg_tau, text="τ:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_tau = tk.Entry(frm_reg_tau, textvariable=tau_reg_var,
+                        width=5, font=fnt, justify="right")
+ent_reg_tau.pack(side="left", padx=(0, 4))
+
+# — Nudos (Splines) —
+frm_reg_nudos = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_nudos, text="Nudos:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_nudos = tk.Spinbox(frm_reg_nudos, from_=2, to=20, increment=1,
+                            width=3, font=fnt, justify="right",
+                            textvariable=nudos_spline_var)
+spn_reg_nudos.pack(side="top", padx=(0, 4))
+
+# — Grado del spline (Splines) —
+frm_reg_gspline = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_gspline, text="G:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_gspline = tk.Spinbox(frm_reg_gspline, from_=1, to=5, increment=1,
+                              width=3, font=fnt, justify="right",
+                              textvariable=grado_spline_var)
+spn_reg_gspline.pack(side="top", padx=(0, 4))
+
+# — Kernel (SVR) —
+frm_reg_kernel = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_kernel, text="Kernel:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_kernel = ttk.Combobox(frm_reg_kernel,
+                              values=["rbf", "linear", "poly", "sigmoid"],
+                              state="readonly", width=7, font=fnt,
+                              textvariable=kernel_svr_var)
+cmb_reg_kernel.pack(side="left", padx=(0, 4))
+
+# — C (SVR) —
+frm_reg_C = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_C, text="C:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_C = tk.Entry(frm_reg_C, textvariable=c_svr_var,
+                     width=5, font=fnt, justify="right")
+ent_reg_C.pack(side="left", padx=(0, 4))
+
+# — ε (SVR) —
+frm_reg_eps_svr = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_eps_svr, text="ε:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_eps_svr = tk.Entry(frm_reg_eps_svr, textvariable=eps_svr_var,
+                            width=5, font=fnt, justify="right")
+ent_reg_eps_svr.pack(side="left", padx=(0, 4))
+
+# — Vecinos (KNN) —
+frm_reg_k = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_k, text="Vecinos:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_k = tk.Spinbox(frm_reg_k, from_=1, to=50, increment=1,
+                        width=3, font=fnt, justify="right",
+                        textvariable=k_knn_var)
+spn_reg_k.pack(side="left", padx=(0, 4))
+
+# — Pesos (KNN) —
+frm_reg_weights = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_weights, text="Pesos:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_weights = ttk.Combobox(frm_reg_weights,
+                                values=["uniform", "distance"],
+                                state="readonly", width=8, font=fnt,
+                                textvariable=weights_knn_var)
+cmb_reg_weights.pack(side="left", padx=(0, 4))
+
+# — α (Poisson) —
+frm_reg_alpha_pois = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_alpha_pois, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_alpha_pois = tk.Entry(frm_reg_alpha_pois, textvariable=alpha_poisson_var,
+                               width=7, font=fnt, justify="right")
+ent_reg_alpha_pois.pack(side="left", padx=(0, 4))
+
 
 
 
@@ -5648,34 +7558,248 @@ ent_reg_l1ratio.pack(side="left", padx=(0, 4))
 
 def _al_cambiar_ajuste(event=None):
     """Muestra el combo de regresión sólo cuando se elige 'Lineal'."""
-    if cmb_ajuste.get().strip() == "Lineal":
+    if cmb_ajuste.get().strip() == "Regresión":
         frm_reg_extra.pack(side="top", after=frm_adj, pady=(2, 0))
     else:
         frm_reg_extra.pack_forget()
-
 cmb_ajuste.bind("<<ComboboxSelected>>", _al_cambiar_ajuste)
 
+
+
+
+
+
 def _al_cambiar_reg(event=None):
-    """Muestra opciones (grado/α) sólo para métodos regularizados."""
+    """Muestra las opciones (G / α / ρ / ε / Umbral / Dir / τ) según el método."""
     metodo = cmb_reg.get().strip()
-    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
+
+    # Contenedor general
+    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net",
+                  "Polinomial", "Splines", "Robusta (Huber)", "Robusta (RANSAC)",
+                   "SVR",  "KNN", "Poisson", "Logística", "Stepwise", "Cuantiles"):
         frm_reg_opts.pack(side="top", fill="x", pady=(2, 0))
     else:
         frm_reg_opts.pack_forget()
+
+    # Grado
+    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net",
+                  "Polinomial", "Stepwise"):
+        frm_reg_g.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_g.pack_forget()
+
+    # α
+    if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
+        frm_reg_alpha.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_alpha.pack_forget()
+
+    # ρ
     if metodo == "Elastic Net":
         frm_reg_l1.pack(side="left", padx=(0, 4))
     else:
         frm_reg_l1.pack_forget()
+ 
+    # ε
+    if metodo == "Robusta (Huber)":
+        frm_reg_eps.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_eps.pack_forget()
+
+    # Umbral
+    if metodo == "Logística":
+        frm_reg_umbral.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_umbral.pack_forget()
+
+    # Dir (Stepwise)
+    if metodo == "Stepwise":
+        frm_reg_dir.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_dir.pack_forget()
+
+    # τ (Cuantiles)
+    if metodo == "Cuantiles":
+        frm_reg_tau.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_tau.pack_forget()
+
+    # Nudos y Grado Spline (Splines)
+    if metodo == "Splines":
+        frm_reg_nudos.pack(side="left", padx=(0, 4), pady=(1,1))
+        frm_reg_gspline.pack(side="left", padx=(0, 4), pady=(1,1))
+    else:
+        frm_reg_nudos.pack_forget()
+        frm_reg_gspline.pack_forget()
+
+     # Kernel, C, ε (SVR)
+    if metodo == "SVR":
+        frm_reg_kernel.pack(side="left", padx=(0, 4))
+        frm_reg_C.pack(side="left", padx=(0, 4))
+        frm_reg_eps_svr.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_kernel.pack_forget()
+        frm_reg_C.pack_forget()
+        frm_reg_eps_svr.pack_forget()
+
+    if metodo == "KNN":
+        frm_reg_k.pack(side="left", padx=(0, 4))
+        frm_reg_weights.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_k.pack_forget()
+        frm_reg_weights.pack_forget()
+
+    # α (Poisson)
+    if metodo == "Poisson":
+        frm_reg_alpha_pois.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_alpha_pois.pack_forget()
+    
+        # Ocultar contenedor vacío
+    tiene_hijos = any(w.winfo_manager() for w in frm_reg_opts.winfo_children())
+    if not tiene_hijos:
+        frm_reg_opts.pack_forget()
 
 cmb_reg.bind("<<ComboboxSelected>>", _al_cambiar_reg)
 
+
+
+
+
+
+
+
+
+
+
+
+# Fila 1: combo + botón
+frm_clf_fila1 = tk.Frame(frm_clf)
+frm_clf_fila1.pack(side="top", fill="x")
+
+cmb_clf = ttk.Combobox(frm_clf_fila1, values=tipos_clasificacion,
+                       state="readonly", width=10, font=fnt)
+cmb_clf.set(" Método ")
+cmb_clf.pack(side="left", padx=(1,1))
+
+btn_clf = tk.Button(frm_clf_fila1, text=" 🚀 ", width=3, anchor="e",
+                    font=fnt, command=aplicar_clasificacion)
+btn_clf.pack(side="right", padx=(1,1), pady=(1,1))
+
+# Fila 2: opciones dinámicas (ocultas por defecto)
+frm_clf_opts = tk.Frame(frm_clf)
+# ⚠️ NO se empaca aquí; _al_cambiar_clf lo muestra/oculta.
+
+# — Vecinos (KNN clasificador) —
+frm_clf_k = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_k, text="Vecinos:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_k = tk.Spinbox(frm_clf_k, from_=1, to=50, increment=1,
+                        width=3, font=fnt, justify="right",
+                        textvariable=k_clf_var)
+spn_clf_k.pack(side="left", padx=(0, 4))
+
+# — Pesos (KNN clasificador) —
+frm_clf_weights = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_weights, text="Pesos:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_clf_weights = ttk.Combobox(frm_clf_weights,
+                                values=["uniform", "distance"],
+                                state="readonly", width=8, font=fnt,
+                                textvariable=weights_clf_var)
+cmb_clf_weights.pack(side="left", padx=(0, 4))
+
+# — CV 5-fold (opcional, común a todos los clasificadores) —
+frm_clf_cv = tk.Frame(frm_clf_opts)
+chk_clf_cv = tk.Checkbutton(frm_clf_cv, text="CV 5-fold",
+                             variable=cv_clf_var,
+                             font=fnt)
+chk_clf_cv.pack(side="left", padx=(0, 4))
+
+
+
+
+
+
+
+
+
+def _al_cambiar_clf(event=None):
+    """Muestra las opciones (Vecinos, Pesos, CV) según el clasificador elegido."""
+    metodo = cmb_clf.get().strip()
+
+    # Contenedor general
+    if metodo in ("KNN",):
+        frm_clf_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_clf_fila1)
+    else:
+        frm_clf_opts.pack_forget()
+
+    # Vecinos y Pesos (KNN)
+    if metodo == "KNN":
+        frm_clf_k.pack(side="left", padx=(0, 4))
+        frm_clf_weights.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_k.pack_forget()
+        frm_clf_weights.pack_forget()
+
+    # CV 5-fold (común a todos los clasificadores)
+    if metodo in ("KNN",):
+        frm_clf_cv.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_cv.pack_forget()
+
+    # ⚠️ SIEMPRE AL FINAL:
+    tiene_hijos = any(w.winfo_manager() for w in frm_clf_opts.winfo_children())
+    if not tiene_hijos:
+        frm_clf_opts.pack_forget()
+
+cmb_clf.bind("<<ComboboxSelected>>", _al_cambiar_clf)
+
+
+
+
+
+
+
+
+
+
+
+
+
 # ================================================================================================================================================ botones limpiar 🧹
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 frm_cln = tk.Frame(frm_clean, width=16)
-frm_cln.pack(side="top")
+frm_cln.pack(side="top", fill="x")
 
 btn_eliminar = tk.Menubutton(frm_cln, text=" Limpiar", width=16, anchor="e", font=fnt, relief="raised")
-btn_eliminar.pack(fill="x", padx=(5,1), pady=(4, 4))
+btn_eliminar.pack(fill="x", padx=(0,0), pady=(4, 4))
 
 mnu_eliminar = tk.Menu(btn_eliminar, tearoff=0)
 btn_eliminar.config(menu=mnu_eliminar)
@@ -5684,39 +7808,14 @@ mnu_eliminar.add_command(label="Borrar test", command=cmd_quitar_test)
 mnu_eliminar.add_command(label="Borrar filtro", command=cmd_quitar_ultimo_suavizado)
 mnu_eliminar.add_command(label="Borrar ajuste", command=cmd_quitar_ajuste)
 mnu_eliminar.add_command(label="Borrar regresión", command=cmd_quitar_regresion)
+mnu_eliminar.add_command(label="Borrar clasificación", command=cmd_quitar_clasificacion)
 mnu_eliminar.add_command(label="Limpiar comentarios", command=cmd_quitar_coment)
 mnu_eliminar.add_command(label="Borrar editado", command=cmd_quitar_editado)
 mnu_eliminar.add_command(label="Limpiar datos", command=cmd_quitar_datos)
 mnu_eliminar.add_command(label="Limpiar Plot", command=cmd_limpiar_plot)
 mnu_eliminar.add_command(label="Limpiar todo", command=cmd_limpiar_todo)
 
-# ================================================================================================================================================ botones tests
 
-frm_prmtst = ttk.Frame(frm_tests)
-frm_prmtst.pack(side="top", padx=(1,4), pady=(1,1))
-
-cmb_tests = ttk.Combobox(frm_prmtst, values= tipo_tests, state="readonly", width=16, font=fnt, justify="left")
-cmb_tests.set(" Test")
-cmb_tests.pack(side="top", padx=(1, 1))
-
-frm_tsta = tk.Frame(frm_tests, width=16)
-frm_tsta.pack(side="top")
-
-tk.Label(frm_tsta, text="α:", width=3, font=fnt, anchor="w").pack(side="left", padx=(1, 0))
-
-cmb_alpha = ttk.Combobox(frm_tsta, state="readonly", width=6, values=["0.01", "0.05", "0.10"], font=fnt)
-cmb_alpha.set("0.05")
-cmb_alpha.pack(side="left", padx=(1, 1))
-
-def _sync_alpha(event=None):
-    try:
-        alpha_var.set(float(cmb_alpha.get()))
-    except ValueError:
-        pass
-cmb_alpha.bind("<<ComboboxSelected>>", _sync_alpha)
-
-btn_test = tk.Button(frm_tsta, text=" 🚀 ", width=3, anchor="c", font=fnt, command=cmd_tst)
-btn_test.pack(side="right", padx=(1, 1), pady=(1,1))
 
 # ======================================================================================== plot
 
