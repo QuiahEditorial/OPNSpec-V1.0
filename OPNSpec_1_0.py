@@ -105,6 +105,13 @@ tipos_regresion = [
     "Stepwise",
     "Bayesiana",
 ]
+tipos_clasificacion = [
+    "Método",
+    "KNN",                     # ← por ahora sólo KNN
+    # futuros: "Naive Bayes", "Decision Tree", "Random Forest", "SVM"
+]
+
+
 curva_ajuste = None
 curva_regresion = None   # resultado del último método de regresión
 grado_reg_var = tk.IntVar(value=1)
@@ -137,10 +144,6 @@ k_clf_var = tk.IntVar(value=5)
 weights_clf_var = tk.StringVar(value="uniform")
 cv_clf_var = tk.BooleanVar(value=False)
 curva_clasificacion = None
-tipos_clasificacion = [
-    "KNN",                     # ← por ahora sólo KNN
-    # futuros: "Naive Bayes", "Decision Tree", "Random Forest", "SVM"
-]
 
 # ======================================================================================== guardadr cambios
 
@@ -6845,6 +6848,15 @@ frm_montr = ttk.LabelFrame(main, width=275, text="Monitor")
 frm_montr.pack(side="left", fill="y", padx=(2, 0), pady=(2,2))
 frm_montr.pack_propagate(False)
 
+frm_coment = ttk.LabelFrame(frm_montr, text="Comentarios")
+frm_coment.pack(fill="both", pady=(0, 2) )
+
+frm_datos = ttk.LabelFrame(frm_montr, text="Datos")
+frm_datos.pack(fill="both", expand=True, padx=(0,0), pady=(2, 4))
+
+frm_btndts = tk.Frame(frm_datos)
+frm_btndts.pack(side="bottom", fill="x", padx=(4,4), pady=(2, 0))
+
 frm_sistm = ttk.LabelFrame(root, text=" Sistema")
 frm_sistm.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
 
@@ -6874,7 +6886,10 @@ frm_frmtst = ttk.Frame(frm_tests)
 frm_frmtst.pack(side="top", padx=(1,0), pady=(1,1), fill="x")
 
 frm_filtro = ttk.LabelFrame(frm_botns, text=" Filtros")
-frm_filtro.pack(side="top", fill="x", padx=(4,4), pady=(2,2))
+frm_filtro.pack(side="top", fill="x", padx=(2,4), pady=(2,2))
+
+frm_file = ttk.Frame(frm_filtro)
+frm_file.pack(side="top", fill="x", padx=(2,0), pady=(1,1))
 
 frm_fit    = ttk.LabelFrame(frm_botns, text=" Ajuste")
 frm_fit.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(2,2))
@@ -6888,30 +6903,6 @@ frm_clf.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
 frm_clean  = ttk.LabelFrame(frm_botns, text="Limpiar")
 frm_clean.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
 
-# ===============================================================
-
-frm_file = ttk.Frame(frm_filtro)
-frm_file.pack(side="top", fill="x", padx=(0,0), pady=(1,1))
-
-frm_wncmb = tk.Frame(frm_filtro)
-frm_wncmb.pack(side="top", fill="x", pady=(4,5), padx=(1,0))
-
-frm_ventana = tk.Frame(frm_filtro)
-frm_ventana.pack(side="top", fill="x", pady=(5,0), padx=(1,0))
-
-frm_orden = tk.Frame(frm_filtro)
-frm_orden.pack(side="top", fill="x", pady=(5,0), padx=(1,0))
-
-# ===============================================================
-
-frm_coment = ttk.LabelFrame(frm_montr, text="Comentarios")
-frm_coment.pack(fill="both", pady=(0, 2) )
-
-frm_datos = ttk.LabelFrame(frm_montr, text="Datos")
-frm_datos.pack(fill="both", expand=True, padx=(0,0), pady=(2, 4))
-
-frm_btndts = tk.Frame(frm_datos)
-frm_btndts.pack(side="bottom", fill="x", padx=(4,4), pady=(2, 0))
 
 # ======================================================================================== botones serial
 
@@ -7112,12 +7103,23 @@ btn_stats.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
 
 # ================================================================================================================================================ botones tests
 
-cmb_tests = ttk.Combobox(frm_frmtst, values= tipo_tests, state="readonly", width=16, font=fnt, justify="left")
+def _al_cambiar_test(event=None):
+    seleccion = cmb_tests.get()
+    if seleccion != " Test":
+        frm_tsta.pack(side="top", padx=(4, 4), pady=(0, 0))
+    else:
+        frm_tsta.pack_forget()
+
+cmb_tests = ttk.Combobox(frm_frmtst, values= tipo_tests, state="readonly", width=10, font=fnt, justify="left")
 cmb_tests.set(" Test")
-cmb_tests.pack(side="top", padx=(1, 0), fill="x")
+cmb_tests.pack(side="left", padx=(1, 0), fill="x")
+cmb_tests.bind("<<ComboboxSelected>>", _al_cambiar_test)
 
 frm_tsta = tk.Frame(frm_tests, width=14)
-frm_tsta.pack(side="top", fill="x")
+#frm_tsta.pack(side="top", fill="x")
+
+btn_test = tk.Button(frm_frmtst, text=" 🚀 ", width=4, anchor="c", font=fnt, command=cmd_tst)
+btn_test.pack(side="right", padx=(1, 0), pady=(1,1), fill="x")
 
 tk.Label(frm_tsta, text="α:", width=5, font=fnt, anchor="w").pack(side="left", padx=(1, 1))
 
@@ -7132,8 +7134,7 @@ def _sync_alpha(event=None):
         pass
 cmb_alpha.bind("<<ComboboxSelected>>", _sync_alpha)
 
-btn_test = tk.Button(frm_tsta, text=" 🚀 ", width=4, anchor="c", font=fnt, command=cmd_tst)
-btn_test.pack(side="right", padx=(4, 0), pady=(1,1), fill="x")
+
 
 # ================================================================================================================================================ botones filtro
 
@@ -7268,30 +7269,60 @@ def _leer_gaussianas_de_filas():
 
 frm_ftr = tk.Frame(frm_file, width=10)
 frm_ftr.pack(side="top", padx=(0,0), fill="x")
+ 
+
+
+
+def _al_cambiar_filtro(event=None):
+    seleccion = cmb_filtros.get().strip()
+
+    # 1. Panel de Convolución
+    if seleccion == "Convolución":
+        frm_kernel.pack(side="top", after=frm_winb)
+    else:
+        frm_kernel.pack_forget()
+
+    # 2. Panel de Deconvolución Gaussiana
+    if seleccion == "Deconvolución Gaussiana":
+        if not gauss_filas:
+            _crear_filas_gauss()
+        frm_gauss.pack(side="top", after=frm_winb)
+    else:
+        frm_gauss.pack_forget()
+
+    # 3. Panel de Ventana y Orden (solo para los demás filtros de suavizado)
+    opciones_sin_ventana = ("Filtro", "Convolución", "Deconvolución Gaussiana")
+    if seleccion not in opciones_sin_ventana:
+        frm_fltop.pack(side="top", padx=(4, 4), pady=(0, 0))
+    else:
+        frm_fltop.pack_forget()
+
+
+        
 
 cmb_filtros = ttk.Combobox(frm_ftr, values=filtros, width=10, state="readonly", font=fnt)
 cmb_filtros.set(" Filtro")
-cmb_filtros.pack(side="left", padx=(0,0), pady=(1,1), fill="x")
+cmb_filtros.pack(side="left", padx=(0, 0), pady=(1, 1), fill="x")
 cmb_filtros.bind("<<ComboboxSelected>>", _al_cambiar_filtro)
 
-btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=4, font=fnt, command=aplicar, state="normal") #activebackground="white", 
-btn_apfiltro.pack(padx=(0,0), pady=(1,1), side="right")
+btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=4, font=fnt, command=aplicar, state="normal")
+btn_apfiltro.pack(padx=(0, 0), pady=(1, 1), side="right")
 
 frm_wina = tk.Frame(frm_file, width=10)
-frm_wina.pack(side="top", padx=(0,0), fill="x")
-
-tk.Label(frm_wina, text=" Ventana:", width=10, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1,1), fill="x")
-
-spn_ventana = tk.Spinbox(frm_wina, from_=1, to=20, increment=1, width=4, font=fnt, justify="right", textvariable=ventana_var)
-spn_ventana.pack(side="right", padx=(1, 0), pady=(1,1))
+frm_wina.pack(side="top", padx=(0, 0), fill="x")
 
 frm_winb = tk.Frame(frm_file, width=10)
 frm_winb.pack(side="top", fill="x")
 
-tk.Label(frm_winb, text=" Orden:", width=10, font=fnt, anchor="w").pack(side="left", padx=(0,1), pady=(1,1))
+# Este frame inicia oculto porque no tiene .pack() hasta que se elija un filtro válido
+frm_fltop = tk.Frame(frm_filtro)
+tk.Label(frm_fltop, text=" Ventana:", width=4, font=fnt, anchor="w").pack(side="left", padx=(0, 1), pady=(1, 1))
+spn_ventana = tk.Spinbox(frm_fltop, from_=1, to=20, increment=1, width=2, font=fnt, justify="left", textvariable=ventana_var)
+spn_ventana.pack(side="left", padx=(1, 1), pady=(1, 1))
 
-spn_orden = tk.Spinbox(frm_winb, from_=1, to=5, increment=1, width=4, font=fnt, justify="right", textvariable=orden_var)
-spn_orden.pack(side="right", padx=(1, 0), pady=(1,1))
+tk.Label(frm_fltop, text=" Orden:", width=4, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1, 1))
+spn_orden = tk.Spinbox(frm_fltop, from_=1, to=5, increment=1, width=2, font=fnt, justify="right", textvariable=orden_var)
+spn_orden.pack(side="right", padx=(1, 1), pady=(1, 1))
 
 frm_kernel = tk.Frame(frm_file, width=10)
 tk.Label(frm_kernel, text=" Kernel:", width=8, font=fnt, anchor="w").pack(side="left", padx=(1, 1), pady=(1, 1))
