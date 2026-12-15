@@ -94,6 +94,11 @@ tipos_regresion = [
     "Elastic Net",
     "Polinomial",
     "Splines",
+    "GAM",
+    "PLS",
+    "Kernel Ridge",
+    "GPR",
+    "MLP",
     "Robusta (Huber)",
     "Robusta (RANSAC)",
     "Theil-Sen",
@@ -107,7 +112,16 @@ tipos_regresion = [
 ]
 tipos_clasificacion = [
     "Método",
-    "KNN",                     # ← por ahora sólo KNN
+    "KNN",
+    "Naive Bayes",
+    "Decision Tree",
+    "Random Forest",
+    "SVM",
+    "LDA",
+    "QDA",
+    "Gradient Boosting",
+    "HistGradientBoosting",
+    "MLP",
     # futuros: "Naive Bayes", "Decision Tree", "Random Forest", "SVM"
 ]
 
@@ -144,6 +158,20 @@ k_clf_var = tk.IntVar(value=5)
 weights_clf_var = tk.StringVar(value="uniform")
 cv_clf_var = tk.BooleanVar(value=False)
 curva_clasificacion = None
+depth_clf_var = tk.IntVar(value=5)
+criterion_clf_var = tk.StringVar(value="gini")
+n_estimators_clf_var = tk.IntVar(value=100)
+kernel_svm_clf_var = tk.StringVar(value="rbf")
+c_svm_clf_var = tk.DoubleVar(value=1.0)
+n_estimators_gb_var = tk.IntVar(value=100)
+learning_rate_gb_var = tk.DoubleVar(value=0.1)
+depth_gb_var = tk.IntVar(value=3)
+hidden_layers_mlp_var = tk.StringVar(value="10")
+activation_mlp_var = tk.StringVar(value="relu")
+alpha_mlp_var = tk.DoubleVar(value=0.0001)
+max_iter_hgb_var = tk.IntVar(value=100)
+lr_hgb_var = tk.DoubleVar(value=0.1)
+depth_hgb_var = tk.IntVar(value=5)
 
 # ======================================================================================== guardadr cambios
 
@@ -1415,7 +1443,7 @@ def replot():
         elif tipo_grafico == "line_markers":
             ax.plot(x, y, color=color, linewidth=linewidth, linestyle=linestyle, alpha=alpha, marker='o', markersize=3, label=label)
         elif tipo_grafico == "hist":
-            binss = int(spn_bins.get())
+            binss = int(bins_hist_var.get())
             ax.hist(y, bins=binss, color=color, alpha=alpha, edgecolor='gray', linewidth=0.5, label=label)
 
     if datos_x and datos_y:
@@ -1444,22 +1472,29 @@ def replot():
             and not curva_regresion.get("es_theilsen")
             and not curva_regresion.get("es_cuantiles")
             and not curva_regresion.get("es_splines")
-            and not curva_regresion.get("es_svr") 
+            and not curva_regresion.get("es_svr")
+            and not curva_regresion.get("es_knn")
+            and not curva_regresion.get("es_poisson")
+            and not curva_regresion.get("es_gam")
+            and not curva_regresion.get("es_pls")
+            and not curva_regresion.get("es_kr")
+            and not curva_regresion.get("es_gpr")
+            and not curva_regresion.get("es_mlp_reg")
        ):
-        ax.plot(curva_regresion["x"], curva_regresion["y"],
+       ax.plot(curva_regresion["x"], curva_regresion["y"],
                 color="#e67e22", linewidth=2.0, linestyle="--",
-                label=curva_regresion["tipo"], zorder=5)
+                label=f"{curva_regresion['tipo']} (R²={curva_regresion['r_squared']:.3f})")
 
         # Outliers de RANSAC (resaltado)
-        outs = curva_regresion.get("outliers_xy", [])
-        if outs:
-            ox = [p[0] for p in outs]
-            oy = [p[1] for p in outs]
-            ax.scatter(ox, oy,
+       outs = curva_regresion.get("outliers_xy", [])
+       if outs:
+           ox = [p[0] for p in outs]
+           oy = [p[1] for p in outs]
+           ax.scatter(ox, oy,
                        s=70, facecolors="none", edgecolors="#e74c3c",
                        linewidths=2.0, zorder=10,
                        label=f"Outliers ({len(outs)})")
-
+ 
      # ── Cuantiles: línea magenta ──
     if curva_regresion and curva_regresion.get("es_cuantiles"):
         tau = curva_regresion.get("tau", 0.5)
@@ -1537,6 +1572,46 @@ def replot():
         ax.axhline(0.5, color="#7f8c8d", linestyle=":",
                    linewidth=1.2, label="umbral 0.5", zorder=3)
 
+    # ── GAM: línea azul verdoso ──
+    if curva_regresion and curva_regresion.get("es_gam"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#16a085", linewidth=2.2, linestyle="-",
+                label=f"GAM (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── PLS: línea verde oscuro ──
+    if curva_regresion and curva_regresion.get("es_pls"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#1e8449", linewidth=2.2, linestyle="-",
+                label=f"PLS (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── Kernel Ridge: línea azul índigo ──
+    if curva_regresion and curva_regresion.get("es_kr"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#4a69bd", linewidth=2.2, linestyle="-",
+                label=f"Kernel Ridge (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── GPR: banda de incertidumbre + línea central ──
+    if curva_regresion and curva_regresion.get("es_gpr"):
+        ax.fill_between(curva_regresion["x"],
+                        curva_regresion["y_lo"],
+                        curva_regresion["y_hi"],
+                        color="#3498db", alpha=0.20,
+                        label="IC 95% GPR", zorder=3)
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#2980b9", linewidth=2.2,
+                label=f"GPR (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+
+    # ── MLP: línea púrpura oscuro ──
+    if curva_regresion and curva_regresion.get("es_mlp_reg"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#6c3483", linewidth=2.2, linestyle="-",
+                label=f"MLP (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+    
     if curva_clasificacion:
         xv = curva_clasificacion["x"]
         yv = curva_clasificacion["y"]
@@ -1544,6 +1619,7 @@ def replot():
         clases = curva_clasificacion["clases"]
         colores = ["#3498db", "#2ecc71", "#e74c3c", "#f39c12",
                    "#9b59b6", "#1abc9c", "#e67e22", "#34495e"]
+        
         for i, c in enumerate(clases):
             idx = [j for j, yj in enumerate(yv) if yj == c]
             xs_c = [xv[j] for j in idx]
@@ -1552,7 +1628,40 @@ def replot():
                        color=colores[i % len(colores)],
                        edgecolors="white", linewidths=0.8,
                        label=f"Clase {c}", zorder=8)
-            
+
+    # ── Naive Bayes: gaussianas por clase (opcional) ──
+    if curva_clasificacion and curva_clasificacion.get("es_nb_clf"):
+        mus = curva_clasificacion.get("mu_por_clase", [])
+        sigs = curva_clasificacion.get("sigma_por_clase", [])
+        clases = curva_clasificacion.get("clases", [])
+        colores = ["#3498db", "#2ecc71", "#e74c3c", "#f39c12",
+                   "#9b59b6", "#1abc9c", "#e67e22", "#34495e"]
+        xv = np.asarray(curva_clasificacion["x"], float)
+        xs_g = np.linspace(xv.min(), xv.max(), 300)
+        for i, c in enumerate(clases):
+            mu = mus[i]; sig = sigs[i]
+            if sig > 0:
+                pdf = (1.0 / (sig * np.sqrt(2 * np.pi))) * \
+                      np.exp(-0.5 * ((xs_g - mu) / sig) ** 2)
+                # Escalar para que se vea en el plot (no es densidad real en y)
+                pdf_scaled = pdf * 0.5  # ajusta según tu escala
+                ax.plot(xs_g, pdf_scaled,
+                        color=colores[i % len(colores)],
+                        linewidth=1.5, linestyle=":",
+                        alpha=0.7,
+                        label=f"Gauss {c}", zorder=4)
+
+     # ── Decision Tree: líneas verticales en umbrales ──
+    if curva_clasificacion and curva_clasificacion.get("es_tree_clf"):
+        for u in curva_clasificacion.get("umbrales", []):
+            ax.axvline(u, color="#7f8c8d", linestyle="--",
+                       linewidth=1.0, alpha=0.6, zorder=3)   
+
+    # ── Fronteras de decisión (todos los clasificadores) ──
+    if curva_clasificacion and curva_clasificacion.get("fronteras"):
+        for f in curva_clasificacion["fronteras"]:
+            ax.axvline(f, color="#7f8c8d", linestyle="--",
+                       linewidth=1.2, alpha=0.7, zorder=3)
     
     if tipo_grafico == "hist": 
         ax.set_xlabel("Voltaje (V)")
@@ -2352,6 +2461,11 @@ def aplicar_regresion():
         elif metodo == "Elastic Net":        reg_elastic_net(x, y)
         elif metodo == "Polinomial":         reg_polinomial(x, y)
         elif metodo == "Splines":            reg_splines(x, y)
+        elif metodo == "GAM":                reg_gam(x, y)
+        elif metodo == "PLS":                reg_pls(x, y)
+        elif metodo == "Kernel Ridge":       reg_kernel_ridge(x, y)
+        elif metodo == "GPR":                reg_gpr(x, y)
+        elif metodo == "MLP":                reg_mlp(x, y)
         elif metodo == "Robusta (Huber)":    reg_huber(x, y)
         elif metodo == "Robusta (RANSAC)":   reg_ransac(x, y)
         elif metodo == "Theil-Sen":          reg_theilsen(x, y)
@@ -2421,9 +2535,10 @@ def reg_ols(x, y):
     b0, b1 = r["beta"]
     params = f"y = {b1:.6f}·x + {b0:.6f}"
 
+    idx = np.argsort(x)
     curva_regresion = {
-        "x": list(map(float, x)),
-        "y": list(map(float, r["y_hat"])),
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, np.asarray(r["y_hat"])[idx])),
         "tipo": "Regresión Lineal OLS",
         "params": params,
         "r_squared": float(r["r2"]),
@@ -2493,10 +2608,34 @@ def reg_ridge(x, y):
     scaler = StandardScaler(with_mean=True, with_std=True)
     Xs = scaler.fit_transform(Xp)
 
-    model = Ridge(alpha=alpha, fit_intercept=True)
-    model.fit(Xs, y)
-    y_hat = model.predict(Xs)
+    #model = Ridge(alpha=alpha, fit_intercept=True)
+    #model.fit(Xs, y)
+    #y_hat = model.predict(Xs)
 
+    # CV automática: elegir α óptimo por validación cruzada
+    if cv_auto_reg_var.get():
+        from sklearn.model_selection import GridSearchCV, KFold
+        alphas_cv = [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+        cv = KFold(n_splits=5, shuffle=True, random_state=42)
+        grid = GridSearchCV(
+            Ridge(fit_intercept=True),
+            param_grid={"alpha": alphas_cv},
+            cv=cv,
+            scoring="neg_mean_squared_error",
+            n_jobs=1,
+        )
+        grid.fit(Xs, y)
+        alpha = float(grid.best_params_["alpha"])
+        model = grid.best_estimator_
+        cv_score = float(-grid.best_score_)  # neg_mean_squared_error → MSE
+        cv_alpha_msg = f"α óptimo (CV 5-fold) = {alpha:g}   MSE CV = {cv_score:.6f}"
+    else:
+        model = Ridge(alpha=alpha, fit_intercept=True)
+        model.fit(Xs, y)
+        cv_alpha_msg = ""
+
+    y_hat = model.predict(Xs)
+    
     # Coeficientes en escala original:
     # y = b0 + Σ (coef_s[i]/scale[i]) · (x^i − mean[i])
     coef_orig = model.coef_ / scaler.scale_
@@ -2534,9 +2673,10 @@ def reg_ridge(x, y):
         terminos.append(f"{signo} {abs(c):.6f}·{pot}")
     params = "y = " + " ".join(terminos)
 
+    idx = np.argsort(x)
     curva_regresion = {
-        "x": list(map(float, x)),
-        "y": list(map(float, y_hat)),
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
         "tipo": f"Ridge (L2) · grado {g} · α={alpha:g}",
         "params": params,
         "r_squared": float(r2),
@@ -2562,6 +2702,7 @@ def reg_ridge(x, y):
 # Ecuación : {params}
 # Grado    = {g}
 # α (L2)   = {alpha:g}
+# {cv_alpha_msg}
 # n        = {n}
 # R²       = {r2:.6f}
 # R² adj   = {r2_adj:.6f}
@@ -2620,9 +2761,18 @@ def reg_lasso(x, y):
         terminos.append(f"{signo} {abs(c):.6f}·{pot}")
     params = "y = " + " ".join(terminos) if len(terminos) > 1 else f"y = {b0_orig:.6f}  (todos los coefs = 0)"
 
+    # Aviso si todos los coeficientes quedaron en 0
+    aviso_alpha = ""
+    if n_zeros == g:
+        aviso_alpha = (
+            "# ⚠️  TODOS los coeficientes quedaron en 0.\n"
+            "#    α probablemente es demasiado grande para la escala\n"
+            "#    de tus datos. Prueba con α más pequeño (1e-3, 1e-4...).\n"
+        )
+    
     curva_regresion = {
-        "x": list(map(float, x)),
-        "y": list(map(float, y_hat)),
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, np.asarray(r["y_hat"])[idx])),
         "tipo": f"Lasso (L1) · grado {g} · α={alpha:g}",
         "params": params,
         "r_squared": float(r2),
@@ -2650,6 +2800,7 @@ def reg_lasso(x, y):
 # R² adj   = {r2_adj:.6f}
 # RMSE     = {rmse:.6f}
 # Coefs en 0 : {n_zeros} / {g}
+{aviso_alpha}
 # ─── Coeficientes (orig / std) ──────────────
 {chr(10).join(filas)}
 # ─── Nota ───────────────────────────────────
@@ -2710,6 +2861,15 @@ def reg_elastic_net(x, y):
     params = ("y = " + " ".join(terminos)) if len(terminos) > 1 \
              else f"y = {b0_orig:.6f}  (todos los coefs = 0)"
 
+    # Aviso si todos los coeficientes quedaron en 0
+    aviso_alpha = ""
+    if n_zeros == g:
+        aviso_alpha = (
+            "# ⚠️  TODOS los coeficientes quedaron en 0.\n"
+            "#    α probablemente es demasiado grande para la escala\n"
+            "#    de tus datos. Prueba con α más pequeño (1e-3, 1e-4...).\n"
+        )
+    
     # Etiqueta del régimen según ρ
     if rho == 0.0:
         regimen = "Ridge puro"
@@ -2748,6 +2908,7 @@ def reg_elastic_net(x, y):
 # R² adj   = {r2_adj:.6f}
 # RMSE     = {rmse:.6f}
 # Coefs en 0 : {n_zeros} / {g}
+{aviso_alpha}
 # ─── Coeficientes (orig / std) ──────────────
 {chr(10).join(filas)}
 # ─── Nota ───────────────────────────────────
@@ -2759,6 +2920,11 @@ def reg_elastic_net(x, y):
     casilla_comnt.insert(tk.END, rep)
     casilla_comnt.see(tk.END)
     replot()
+
+def _fmt_aic(v):
+    if np.isneginf(v) or v < -1e5:
+        return "-∞ (ajuste perfecto)"
+    return f"{v:.4f}"
 
 def reg_polinomial(x, y):
     """Regresión Polinomial por OLS (sin penalización) con estadísticos completos."""
@@ -2824,9 +2990,10 @@ def reg_polinomial(x, y):
         terminos.append(f"{signo} {abs(c):.6f}·{pot}")
     params = "y = " + " ".join(terminos)
 
+    idx = np.argsort(x)
     curva_regresion = {
-        "x": list(map(float, x)),
-        "y": list(map(float, y_hat)),
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
         "tipo": f"Polinomial · grado {g}",
         "params": params,
         "r_squared": float(r2),
@@ -2852,8 +3019,8 @@ def reg_polinomial(x, y):
 # R²       = {r2:.6f}
 # R² adj   = {r2_adj:.6f}
 # RMSE     = {rmse:.6f}
-# AIC      = {aic:.4f}
-# BIC      = {bic:.4f}
+# AIC      = {_fmt_aic(aic)}
+# BIC      = {_fmt_aic(bic)}
 # F({g},{dof}) = {F:.4f}   p = {pF:.3e}
 # ─── Coeficientes ───────────────────────────
 #        β          SE         t          p          IC95% [lo, hi]
@@ -2954,6 +3121,311 @@ def reg_splines(x, y):
     casilla_comnt.see(tk.END)
     replot()
 
+def reg_gam(x, y):
+    """GAM simplificado: SplineTransformer + Ridge con α elegido por CV."""
+    global curva_regresion
+    from sklearn.preprocessing import SplineTransformer
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.model_selection import GridSearchCV, KFold
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 10:
+        raise ValueError("Se necesitan al menos 10 puntos para GAM.")
+
+    n_knots = max(2, int(nudos_gam_var.get()))
+    degree = 3  # cúbico, estándar
+
+    # Rejilla de α para CV (penalización L2 sobre la base spline)
+    alphas = [0.001, 0.01, 0.1, 1.0, 10.0, 100.0]
+    cv = KFold(n_splits=5, shuffle=True, random_state=42)
+
+    pipe = make_pipeline(
+        SplineTransformer(n_knots=n_knots, degree=degree, include_bias=False),
+        Ridge(fit_intercept=True)
+    )
+    grid = GridSearchCV(
+        pipe,
+        param_grid={"ridge__alpha": alphas},
+        cv=cv,
+        scoring="neg_mean_squared_error",
+        n_jobs=1,
+    )
+    grid.fit(x.reshape(-1, 1), y)
+
+    best_alpha = float(grid.best_params_["ridge__alpha"])
+    model = grid.best_estimator_
+    y_hat = model.predict(x.reshape(-1, 1))
+
+    # Número de coeficientes de la base spline
+    n_basis = n_knots + degree - 1
+    k_params = n_basis + 1
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - k_params
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC (aproximados, mismo criterio que los demás)
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k_params - 2 * ll
+        bic = k_params * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k_params
+        bic = -1e6 + k_params * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    ys = model.predict(xs.reshape(-1, 1))
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"GAM (nudos={n_knots}, α={best_alpha:g})",
+        "params": f"y = f(x) + ε   (base spline con {n_basis} funciones)",
+        "r_squared": float(r2),
+        "es_gam": True,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN GAM (Generalized Additive Model)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Nudos  = {n_knots}    Grado spline = {degree}
+# α óptimo (por CV 5-fold) = {best_alpha:g}
+# Coeficientes totales (incl. intercepto) = {k_params}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}
+# BIC    = {_fmt_aic(bic)}
+# ─── Nota ───────────────────────────────────
+# GAM = SplineTransformer + Ridge con α elegido
+# automáticamente por validación cruzada.
+# α grande → curva más suave (más lineal).
+# α pequeño → curva más flexible (más pegada a datos).
+# Es la versión "automática" de Splines: el usuario
+# no tiene que adivinar el α, lo elige la CV.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_pls(x, y):
+    """Regresión PLS (Partial Least Squares) sobre base polinómica."""
+    global curva_regresion
+    from sklearn.cross_decomposition import PLSRegression
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 10:
+        raise ValueError("Se necesitan al menos 10 puntos para PLS.")
+
+    g = max(1, int(grado_reg_var.get()))
+    n_comp = max(1, int(n_components_pls_var.get()))
+    if n_comp > g:
+        raise ValueError(
+            f"n_components={n_comp} no puede ser mayor que grado={g}."
+        )
+
+    # Base polinómica
+    Xp = np.column_stack([x ** k for k in range(1, g + 1)])
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(Xp)
+
+    # PLS
+    model = PLSRegression(n_components=n_comp, scale=False)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs).ravel()
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    k_params = n_comp + 1
+    dof = n - k_params
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # Varianza explicada por componente (en X y en y)
+    # model.x_scores_ son las componentes latentes
+    # Varianza de cada componente en X:
+    x_scores = model.x_scores_
+    var_x = np.var(x_scores, axis=0)
+    var_x_pct = var_x / var_x.sum() * 100 if var_x.sum() > 0 else var_x
+    # Varianza explicada en y (aprox: correlación al cuadrado con y)
+    var_y_pct = []
+    for j in range(n_comp):
+        t = x_scores[:, j]
+        corr = np.corrcoef(t, y)[0, 1]
+        var_y_pct.append(float(corr ** 2 * 100))
+
+    # AIC/BIC
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * k_params - 2 * ll
+        bic = k_params * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 2 * k_params
+        bic = -1e6 + k_params * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    Xp_grid = np.column_stack([xs ** k for k in range(1, g + 1)])
+    Xs_grid = scaler.transform(Xp_grid)
+    ys = model.predict(Xs_grid).ravel()
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"PLS (grado={g}, componentes={n_comp})",
+        "params": f"y = Σ β_i · t_i   ({n_comp} componentes latentes de {g} potencias)",
+        "r_squared": float(r2),
+        "es_pls": True,
+    }
+
+    # Reporte
+    lineas_comp = []
+    for j in range(n_comp):
+        lineas_comp.append(
+            f"# Comp {j+1}: var(X)={var_x_pct[j]:6.2f}%   "
+            f"corr²(y)={var_y_pct[j]:6.2f}%"
+        )
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN PLS (Partial Least Squares)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Grado  = {g}    Componentes = {n_comp}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}
+# BIC    = {_fmt_aic(bic)}
+# ─── Componentes latentes ───────────────────
+{chr(10).join(lineas_comp)}
+# ─── Nota ───────────────────────────────────
+# PLS construye componentes latentes (combinaciones
+# lineales de las potencias de x) que maximizan la
+# covarianza con y. Útil cuando hay multicolinealidad.
+# Más componentes → más flexible (riesgo de sobreajuste).
+# Menos componentes → más estable (riesgo de subajuste).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_kernel_ridge(x, y):
+    """Kernel Ridge: Ridge con kernel (RBF, poly, etc.)."""
+    global curva_regresion
+    from sklearn.kernel_ridge import KernelRidge
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para Kernel Ridge.")
+
+    kernel = kernel_kr_var.get().strip() or "rbf"
+    alpha = float(alpha_kr_var.get())
+    if alpha <= 0:
+        raise ValueError("α debe ser > 0.")
+
+    # Estandarizar X (crítico para kernels)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = KernelRidge(kernel=kernel, alpha=alpha)
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2   # aproximación (Kernel Ridge no tiene dof clásico)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = scaler.transform(xs.reshape(-1, 1))
+    ys = model.predict(xs_std)
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"Kernel Ridge (kernel={kernel}, α={alpha:g})",
+        "params": f"Kernel Ridge con kernel {kernel} (no tiene forma explícita)",
+        "r_squared": float(r2),
+        "es_kr": True,
+    }
+
+    # Reporte
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN KERNEL RIDGE
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Kernel = {kernel}
+# α      = {alpha:g}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., Kernel Ridge no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Nota ───────────────────────────────────
+# Kernel Ridge = Ridge con kernel (RBF, poly, etc.).
+# El kernel define la "forma" de la función (no lineal
+# si RBF, lineal si linear, etc.).
+# α grande → más regularización (curva más suave).
+# α pequeño → menos regularización (curva más flexible).
+# Es el "primo" de SVR: ambos usan kernels, pero
+# Kernel Ridge minimiza MSE + penalización L2.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+    
 def reg_huber(x, y):
     """Regresión Robusta (Huber) — resistente a outliers."""
     global curva_regresion
@@ -3109,8 +3581,8 @@ def reg_ransac(x, y):
     inliers_xy  = [(float(x[i]), float(y[i])) for i in np.where(inlier_mask)[0]]
 
     curva_regresion = {
-        "x": list(map(float, x)),
-        "y": list(map(float, y_hat)),
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
         "tipo": f"Robusta (RANSAC) · {n_in} inliers / {n_out} outliers",
         "params": params,
         "r_squared": float(r2_ransac),
@@ -3228,7 +3700,7 @@ def reg_theilsen(x, y):
     idx = np.argsort(x)
     curva_regresion = {
         "x": list(map(float, x[idx])),
-        "y": list(map(float, y_hat[idx])),
+        "y": list(map(float, np.asarray(r["y_hat"])[idx])),
         "tipo": "Theil-Sen (robusta)",
         "params": params,
         "r_squared": float(r2),
@@ -3715,6 +4187,7 @@ def reg_logistica(x, y):
     ys_sig = 1.0 / (1.0 + np.exp(-(b0 + b1 * xs)))
 
     # Guardar en curva_regresion (con extras para replot)
+    idx = np.argsort(x)
     curva_regresion = {
         "x": list(map(float, xs)),
         "y": list(map(float, ys_sig)),
@@ -3759,11 +4232,6 @@ def reg_logistica(x, y):
     casilla_comnt.insert(tk.END, rep)
     casilla_comnt.see(tk.END)
     replot()
-
-def _fmt_aic(v):
-    if np.isneginf(v) or v < -1e5:
-        return "-∞ (ajuste perfecto)"
-    return f"{v:.4f}"
 
 def _ajustar_ols_columnas(x, y, indices):
     """Ajusta OLS usando sólo las potencias en `indices`. Devuelve dict con métricas."""
@@ -3879,8 +4347,8 @@ def reg_stepwise(x, y):
     idx = np.argsort(x)
     curva_regresion = {
         "x": list(map(float, x[idx])),
-        "y": list(map(float, y_hat[idx])),
-        "tipo": f"Stepwise {direccion} · grado máx {g}",
+        "y": list(map(float, np.asarray(r["y_hat"])[idx])),
+        "tipo": f"Stepwise {direccion} (R²={r2:.3f})",
         "params": params,
         "r_squared": float(r2),
     }
@@ -4021,6 +4489,7 @@ def reg_multiple(x, y):
     # 8) Gráfico: y_real vs y_predicho + diagonal y=x
     #    Se dibuja como una "curva" en el plot usando (x_plot, y_plot)
     #    = (y_hat, y_real) — la diagonal de referencia la añadimos en replot.
+    idx = np.argsort(x)
     curva_regresion = {
         "x": list(map(float, y_hat)),          # eje X = predicho
         "y": list(map(float, y_vec)),          # eje Y = real
@@ -4208,11 +4677,247 @@ def reg_bayesiana(x, y):
     casilla_comnt.see(tk.END)
     replot()
 
+def _fronteras_de_clase(model, scaler, x_min, x_max, n_grid=300):
+    """
+    Evalúa el modelo en un grid de x y devuelve los puntos donde cambia la clase.
+    Devuelve lista de x (en escala original) donde hay salto de clase.
+    """
+    xs = np.linspace(x_min, x_max, n_grid)
+    Xs = scaler.transform(xs.reshape(-1, 1))
+    preds = model.predict(Xs)
+    fronteras = []
+    for i in range(1, len(preds)):
+        if preds[i] != preds[i-1]:
+            # Punto medio entre xs[i-1] y xs[i]
+            fronteras.append(float((xs[i-1] + xs[i]) / 2.0))
+    return fronteras
 
+def reg_gpr(x, y):
+    """Gaussian Process Regression (GPR) con banda de incertidumbre."""
+    global curva_regresion
+    from sklearn.gaussian_process import GaussianProcessRegressor
+    from sklearn.gaussian_process.kernels import RBF, Matern, RationalQuadratic
+    from sklearn.preprocessing import StandardScaler
 
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 5:
+        raise ValueError("Se necesitan al menos 5 puntos para GPR.")
 
+    kernel_nombre = kernel_gpr_var.get().strip() or "RBF"
+    alpha = float(alpha_gpr_var.get())
+    if alpha < 0:
+        raise ValueError("Ruido α debe ser ≥ 0.")
 
+    # Estandarizar X (crítico para kernels)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
 
+    # Construir kernel
+    if kernel_nombre == "RBF":
+        kernel = 1.0 * RBF(length_scale=1.0, length_scale_bounds=(1e-2, 1e2))
+    elif kernel_nombre == "Matern":
+        kernel = 1.0 * Matern(length_scale=1.0, length_scale_bounds=(1e-2, 1e2), nu=1.5)
+    elif kernel_nombre == "RationalQuadratic":
+        kernel = 1.0 * RationalQuadratic(length_scale=1.0, alpha=0.1,
+                                          alpha_bounds=(1e-5, 1e15))
+    else:
+        raise ValueError(f"Kernel '{kernel_nombre}' no soportado.")
+
+    # Ajustar GPR (n_restarts_optimizer para evitar óptimos locales)
+    model = GaussianProcessRegressor(
+        kernel=kernel,
+        alpha=alpha,
+        n_restarts_optimizer=3,
+        normalize_y=True,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+
+    # Predicciones en los datos de entrenamiento
+    y_hat, y_std = model.predict(Xs, return_std=True)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2   # aproximación (GPR no tiene dof clásico)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot + banda de incertidumbre
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = scaler.transform(xs.reshape(-1, 1))
+    ys_mean, ys_std = model.predict(xs_std, return_std=True)
+    ys_lo = ys_mean - 1.96 * ys_std
+    ys_hi = ys_mean + 1.96 * ys_std
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys_mean[idx])),
+        "tipo": f"GPR (kernel={kernel_nombre}, α={alpha:g})",
+        "params": f"GPR con kernel {kernel_nombre} (media + incertidumbre)",
+        "r_squared": float(r2),
+        "es_gpr": True,
+        "y_lo": list(map(float, ys_lo[idx])),
+        "y_hi": list(map(float, ys_hi[idx])),
+    }
+
+    # Reporte
+    kernel_opt = str(model.kernel_)
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN GPR (Gaussian Process Regression)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Kernel = {kernel_nombre}
+# Kernel óptimo (aprendido) = {kernel_opt}
+# Ruido α = {alpha:g}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., GPR no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Nota ───────────────────────────────────
+# GPR es un método bayesiano no paramétrico: define
+# una distribución sobre funciones. La predicción es
+# la media de esa distribución, y la banda gris es
+# la incertidumbre (IC 95%).
+# La banda se ensancha donde hay pocos datos o
+# cerca de los bordes → ¡información valiosa!
+# Kernel RBF → funciones muy suaves.
+# Kernel Matern → funciones menos suaves (más flexibles).
+# Ruido α → varianza del ruido en los datos.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def reg_mlp(x, y):
+    """Regresión MLP (Multi-Layer Perceptron)."""
+    global curva_regresion
+    from sklearn.neural_network import MLPRegressor
+    from sklearn.preprocessing import StandardScaler
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 10:
+        raise ValueError("Se necesitan al menos 10 puntos para MLP.")
+
+    # Parsear capas ocultas: "10" -> (10,), "20,10" -> (20, 10)
+    try:
+        capas_txt = hidden_layers_mlpreg_var.get().strip() 
+        hidden_layers = tuple(int(s.strip()) for s in capas_txt.split(",") if s.strip())
+        if not hidden_layers:
+            raise ValueError
+    except Exception:
+        raise ValueError(
+            "Capas debe ser '10' o '20,10' (números separados por coma)."
+        )
+
+    activation = activation_mlpreg_var.get().strip() or "relu"
+    alpha = float(alpha_mlpreg_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+
+    # Estandarizar X (crítico para MLP)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = MLPRegressor(
+        hidden_layer_sizes=hidden_layers,
+        activation=activation,
+        alpha=alpha,
+        max_iter=2000,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_hat = model.predict(Xs)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2   # aproximación (MLP no tiene dof clásico)
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    xs_std = scaler.transform(xs.reshape(-1, 1))
+    ys = model.predict(xs_std)
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"MLP (capas={hidden_layers}, act={activation}, α={alpha:g})",
+        "params": f"MLP con capas {hidden_layers} (no tiene forma explícita)",
+        "r_squared": float(r2),
+        "es_mlp_reg": True,
+    }
+
+    # Reporte
+    convergio = model.n_iter_ < 2000
+    conv_txt = (f"# Iteraciones = {model.n_iter_}  (convergió ✅)"
+                if convergio else
+                f"# Iteraciones = {model.n_iter_}  (⚠️ no convergió)")
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN MLP (Multi-Layer Perceptron)
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Capas ocultas = {hidden_layers}    Activación = {activation}
+# α (L2) = {alpha:g}
+{conv_txt}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., MLP no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Nota ───────────────────────────────────
+# MLPRegressor es una red neuronal con capas ocultas
+# totalmente conectadas. Con suficientes neuronas y
+# datos, puede aproximar cualquier función.
+# Capas = "10" (una capa) o "20,10" (dos capas).
+# Activación: relu (rápida), tanh (suave), logistic.
+# α regula la complejidad (más α = más regularización).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
 
 
 
@@ -6677,7 +7382,7 @@ def _prnt_aviso():
 
 
 
-
+# ===================================================================================== Clasificación
 
 
 
@@ -6686,7 +7391,7 @@ def _prnt_aviso():
 def aplicar_clasificacion():
     """Despachador de clasificadores."""
     metodo = cmb_clf.get().strip()
-    if metodo in ("", "Método"):
+    if metodo in ("", "Método"): 
         return
     if not datos_x_orig or not datos_y_orig:
         messagebox.showwarning("Aviso", "Carga datos primero")
@@ -6698,11 +7403,19 @@ def aplicar_clasificacion():
     try:
         if metodo == "KNN":                  clf_knn(x, y)
         # futuros: elif metodo == "Naive Bayes": clf_naive_bayes(x, y)
+        elif metodo == "Naive Bayes":        clf_naive_bayes(x, y)
+        elif metodo == "Decision Tree":      clf_decision_tree(x, y)
+        elif metodo == "Random Forest":      clf_random_forest(x, y)
+        elif metodo == "SVM":                clf_svm(x, y)
+        elif metodo == "LDA":                clf_lda(x, y)
+        elif metodo == "QDA":                clf_qda(x, y)
+        elif metodo == "Gradient Boosting":  clf_gradient_boosting(x, y)
+        elif metodo == "MLP":                clf_mlp(x, y)
+        elif metodo == "HistGradientBoosting": clf_hist_gradient_boosting(x, y)
         else:
             messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
     except Exception as e:
         messagebox.showerror("Error", f"Clasificación falló:\n{e}")
-
 
 def clf_knn(x, y):
     """Clasificador K-Nearest Neighbors."""
@@ -6766,6 +7479,8 @@ def clf_knn(x, y):
             cv_std = float("nan")
             messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
 
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+    
     # Guardar para el plot
     curva_clasificacion = {
         "x": list(map(float, x)),
@@ -6775,6 +7490,7 @@ def clf_knn(x, y):
         "tipo": f"KNN clasificador (k={k}, pesos={weights})",
         "accuracy": float(acc),
         "es_knn_clf": True,
+        "fronteras": fronteras,
     }
 
     # Reporte
@@ -6813,6 +7529,1195 @@ def clf_knn(x, y):
     casilla_comnt.see(tk.END)
     replot()
 
+def clf_naive_bayes(x, y):
+    """Clasificador Naive Bayes Gaussiano (1D)."""
+    global curva_clasificacion
+    from sklearn.naive_bayes import GaussianNB
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    # Estandarizar X (aunque GaussianNB escala internamente, ayuda con varianzas)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = GaussianNB()
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # Validación cruzada opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(GaussianNB(), Xs, y, cv=cv, scoring="accuracy")
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Parámetros aprendidos (μ y σ por clase, en escala original)
+    # GaussianNB guarda theta_ (medias) y var_ (varianzas) en escala estandarizada
+    mu_por_clase = []
+    sigma_por_clase = []
+    for i, c in enumerate(clases):
+        mu_std = model.theta_[i, 0]
+        sig_std = np.sqrt(model.var_[i, 0])
+        # Des-estandarizar
+        mu_orig = mu_std * scaler.scale_[0] + scaler.mean_[0]
+        sig_orig = sig_std * scaler.scale_[0]
+        mu_por_clase.append(float(mu_orig))
+        sigma_por_clase.append(float(sig_orig))
+
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+    
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, y_hat[idx])),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": "Naive Bayes (Gaussian)",
+        "accuracy": float(acc),
+        "es_nb_clf": True,
+        "mu_por_clase": mu_por_clase,
+        "sigma_por_clase": sigma_por_clase,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    lineas_gauss = []
+    for i, c in enumerate(clases):
+        lineas_gauss.append(
+            f"# Clase {c}:  μ = {mu_por_clase[i]:10.6f}   σ = {sigma_por_clase[i]:10.6f}"
+        )
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN NAIVE BAYES (Gaussian)
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Gaussianas aprendidas por clase ────────
+{chr(10).join(lineas_gauss)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# Naive Bayes asume que cada clase sigue una
+# gaussiana N(μ_c, σ_c²) y que las features son
+# independientes. Clasifica por P(clase|x) máxima.
+# Muy rápido y con pocos datos, pero asume forma
+# gaussiana: si las clases no son gaussianas, falla.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def _arbol_a_texto(tree_model, feature_names, class_names):
+    """Convierte un árbol de sklearn a texto legible (indentado)."""
+    tree = tree_model.tree_
+    lineas = []
+
+    def recorrer(node, profundidad=0):
+        indent = "  " * profundidad
+        if tree.feature[node] != -2:  # -2 = hoja
+            nombre = feature_names[tree.feature[node]]
+            umbral = tree.threshold[node]
+            lineas.append(f"{indent}├─ si {nombre} < {umbral:.4f}:")
+            recorrer(tree.children_left[node], profundidad + 1)
+            lineas.append(f"{indent}└─ si no:")
+            recorrer(tree.children_right[node], profundidad + 1)
+        else:
+            # Hoja: clase mayoritaria
+            valores = tree.value[node][0]
+            idx = int(np.argmax(valores))
+            clase = class_names[idx]
+            n_total = int(valores.sum())
+            lineas.append(f"{indent}→ clase {clase}  (n={n_total})")
+
+    recorrer(0)
+    return lineas
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    # Extraer umbrales del árbol (en escala original)
+    tree = model.tree_
+    umbrales_orig = []
+    for node in range(tree.node_count):
+        if tree.feature[node] != -2:  # nodo interno
+            u_std = tree.threshold[node]
+            u_orig = u_std * scaler.scale_[0] + scaler.mean_[0]
+            umbrales_orig.append(float(u_orig))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"Decision Tree (prof={depth}, crit={criterion})",
+        "accuracy": float(acc),
+        "es_tree_clf": True,
+        "umbrales": umbrales_orig,
+    }
+
+    depth = max(1, int(depth_clf_var.get()))
+    criterion = criterion_clf_var.get().strip() or "gini"
+
+    # Estandarizar X (útil aunque los árboles son invariantes a escala;
+    # mantiene consistencia con los otros clasificadores)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = DecisionTreeClassifier(
+        max_depth=depth,
+        criterion=criterion,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                DecisionTreeClassifier(max_depth=depth, criterion=criterion, random_state=42),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+ 
+    # Texto del árbol
+    lineas_arbol = _arbol_a_texto(model, ["x"], list(clases))
+    profundidad_real = model.get_depth()
+    n_hojas = model.get_n_leaves()
+
+    def clf_decision_tree(x, y):
+        """Clasificador Decision Tree."""
+        global curva_clasificacion
+        from sklearn.tree import DecisionTreeClassifier
+        from sklearn.preprocessing import StandardScaler
+        from sklearn.model_selection import cross_val_score, StratifiedKFold
+        from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+    
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"Decision Tree (prof={depth}, crit={criterion})",
+        "accuracy": float(acc),
+        "es_tree_clf": True,
+        "umbrales": umbrales_orig,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN DECISION TREE
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Profundidad real = {profundidad_real}    Hojas = {n_hojas}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Árbol de decisión ──────────────────────
+{chr(10).join("# " + l for l in lineas_arbol)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# El árbol divide el espacio de x con umbrales:
+# "si x < u → rama izquierda, si no → derecha".
+# Cada hoja es una clase. Profundidad alta → sobreajuste.
+# Profundidad baja → subajuste. Criterio gini/entropy
+# controla la "impureza" que se minimiza en cada split.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_random_forest(x, y):
+    """Clasificador Random Forest."""
+    global curva_clasificacion
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    n_trees = max(10, int(n_estimators_clf_var.get()))
+    depth = max(1, int(depth_clf_var.get()))
+    criterion = criterion_clf_var.get().strip() or "gini"
+
+    # Estandarizar X
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = RandomForestClassifier(
+        n_estimators=n_trees,
+        max_depth=depth,
+        criterion=criterion,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                RandomForestClassifier(n_estimators=n_trees, max_depth=depth,
+                                       criterion=criterion, random_state=42),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Importancia de features (en 1D es trivial, pero es didáctico)
+    importancias = model.feature_importances_
+
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+    
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x[idx])),
+        "y": list(map(float, np.asarray(r["y_hat"])[idx])),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"Random Forest (árboles={n_trees}, prof={depth}, crit={criterion})",
+        "accuracy": float(acc),
+        "es_rf_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    lineas_imp = [f"# x = {importancias[0]:.6f}"]
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN RANDOM FOREST
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Árboles = {n_trees}    Profundidad = {depth}    Criterio = {criterion}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Importancia de features ────────────────
+{chr(10).join(lineas_imp)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# Random Forest entrena muchos árboles con muestras
+# aleatorias (bootstrap) y combina sus votos.
+# Resultado: más preciso y menos sobreajustado que
+# un solo árbol. Más árboles → más estable (y más lento).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_svm(x, y):
+    """Clasificador SVM (Support Vector Machine)."""
+    global curva_clasificacion
+    from sklearn.svm import SVC
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    kernel = kernel_svm_clf_var.get().strip() or "rbf"
+    C = float(c_svm_clf_var.get())
+    if C <= 0:
+        raise ValueError("C debe ser > 0.")
+
+    # Estandarizar X (crítico para SVM)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = SVC(kernel=kernel, C=C, gamma="scale", probability=False)
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                SVC(kernel=kernel, C=C, gamma="scale"),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Número de vectores de soporte
+    n_sv = len(model.support_)
+
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+    
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"SVM (kernel={kernel}, C={C:g})",
+        "accuracy": float(acc),
+        "es_svm_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN SVM (Support Vector Machine)
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Kernel = {kernel}    C = {C:g}
+# Vectores de soporte = {n_sv} / {n}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# SVM busca el hiperplano de máximo margen que
+# separa las clases. El kernel {kernel} controla
+# la forma de la frontera. C grande → más ajuste
+# (sobreajuste). C pequeño → más margen (subajuste).
+# Los "vectores de soporte" son los puntos críticos
+# que definen la frontera.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_lda(x, y):
+    """Clasificador LDA (Linear Discriminant Analysis)."""
+    global curva_clasificacion
+    from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    # Estandarizar X
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = LinearDiscriminantAnalysis()
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                LinearDiscriminantAnalysis(),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Parámetros aprendidos: μ por clase (en escala original)
+    mu_por_clase = []
+    for i, c in enumerate(clases):
+        # model.means_ está en escala estandarizada
+        mu_std = model.means_[i, 0]
+        mu_orig = mu_std * scaler.scale_[0] + scaler.mean_[0]
+        mu_por_clase.append(float(mu_orig))
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": "LDA (Linear Discriminant Analysis)",
+        "accuracy": float(acc),
+        "es_lda_clf": True,
+        "fronteras": fronteras,
+        "mu_por_clase": mu_por_clase,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    lineas_mu = []
+    for i, c in enumerate(clases):
+        lineas_mu.append(f"# Clase {c}:  μ = {mu_por_clase[i]:10.6f}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN LDA (Linear Discriminant Analysis)
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Parámetros aprendidos ─────────────────
+{chr(10).join(lineas_mu)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# LDA asume que cada clase sigue una gaussiana con
+# la MISMA covarianza. Encuentra la frontera lineal
+# que mejor separa las clases.
+# Con 2 clases: una línea (punto de corte en 1D).
+# Con 3+ clases: varias líneas.
+# Es más estable que Naive Bayes con pocos datos,
+# pero asume que las covarianzas son iguales.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_qda(x, y):
+    """Clasificador QDA (Quadratic Discriminant Analysis)."""
+    global curva_clasificacion
+    from sklearn.discriminant_analysis import QuadraticDiscriminantAnalysis
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    # Estandarizar X
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    # QDA necesita al menos 2 puntos por clase para estimar varianza
+    for c in clases:
+        n_c = int((y == c).sum())
+        if n_c < 2:
+            raise ValueError(
+                f"La clase {c} tiene sólo {n_c} punto(s). "
+                "QDA necesita al menos 2 por clase."
+            )
+
+    model = QuadraticDiscriminantAnalysis(store_covariance=True)
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                QuadraticDiscriminantAnalysis(),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Parámetros aprendidos: μ y σ por clase (en escala original)
+    mu_por_clase = []
+    sigma_por_clase = []
+    for i, c in enumerate(clases):
+        mu_std = model.means_[i, 0]
+        # Según tu versión de sklearn:
+        # - moderna: model.covariance_[i][0, 0]
+        # - antigua: model.covariances_[i][0, 0]
+        sig_std = np.sqrt(model.covariance_[i][0, 0])   # ← ajusta si es antigua
+        mu_orig = mu_std * scaler.scale_[0] + scaler.mean_[0]
+        sig_orig = sig_std * scaler.scale_[0]
+        mu_por_clase.append(float(mu_orig))
+        sigma_por_clase.append(float(sig_orig))
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": "QDA (Quadratic Discriminant Analysis)",
+        "accuracy": float(acc),
+        "es_qda_clf": True,
+        "fronteras": fronteras,
+        "mu_por_clase": mu_por_clase,
+        "sigma_por_clase": sigma_por_clase,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    lineas_mu = []
+    for i, c in enumerate(clases):
+        lineas_mu.append(
+            f"# Clase {c}:  μ = {mu_por_clase[i]:10.6f}   σ = {sigma_por_clase[i]:10.6f}"
+        )
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN QDA (Quadratic Discriminant Analysis)
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Parámetros aprendidos ─────────────────
+{chr(10).join(lineas_mu)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# QDA asume que cada clase sigue una gaussiana con
+# SU PROPIA covarianza (a diferencia de LDA, que
+# asume covarianza compartida).
+# Eso hace la frontera cuadrática (curva) en vez de
+# lineal → más flexible, pero necesita más datos.
+# Con pocos datos por clase, QDA puede sobreajustar.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_gradient_boosting(x, y):
+    """Clasificador Gradient Boosting."""
+    global curva_clasificacion
+    from sklearn.ensemble import GradientBoostingClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    n_trees = max(10, int(n_estimators_gb_var.get()))
+    lr = float(learning_rate_gb_var.get())
+    depth = max(1, int(depth_gb_var.get()))
+    if lr <= 0 or lr > 1:
+        raise ValueError("Learning rate debe estar en (0, 1].")
+
+    # Estandarizar X (no es crítico para árboles, pero consistente)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = GradientBoostingClassifier(
+        n_estimators=n_trees,
+        learning_rate=lr,
+        max_depth=depth,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                GradientBoostingClassifier(n_estimators=n_trees, learning_rate=lr,
+                                           max_depth=depth, random_state=42),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Importancia de features
+    importancias = model.feature_importances_
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"Gradient Boosting (árboles={n_trees}, LR={lr:g}, prof={depth})",
+        "accuracy": float(acc),
+        "es_gb_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    lineas_imp = [f"# x = {importancias[0]:.6f}"]
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN GRADIENT BOOSTING
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Árboles = {n_trees}    LR = {lr:g}    Profundidad = {depth}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Importancia de features ────────────────
+{chr(10).join(lineas_imp)}
+# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# Gradient Boosting entrena árboles SECUENCIALMENTE:
+# cada árbol corrige los errores del anterior.
+# Learning rate pequeño → más árboles necesarios,
+# pero mejor generalización. Learning rate grande →
+# converge rápido, pero puede sobreajustar.
+# Profundidad baja (3) → árboles débiles que se
+# complementan. Profundidad alta → árboles fuertes,
+# riesgo de sobreajuste.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_mlp(x, y):
+    """Clasificador MLP (Multi-Layer Perceptron)."""
+    global curva_clasificacion
+    from sklearn.neural_network import MLPClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    # Parsear capas ocultas: "10" -> (10,), "20,10" -> (20, 10)
+    try:
+        capas_txt = hidden_layers_mlp_var.get().strip()
+        hidden_layers = tuple(int(s.strip()) for s in capas_txt.split(",") if s.strip())
+        if not hidden_layers:
+            raise ValueError
+    except Exception:
+        raise ValueError(
+            "Capas debe ser '10' o '20,10' (números separados por coma)."
+        )
+
+    activation = activation_mlp_var.get().strip() or "relu"
+    alpha = float(alpha_mlp_var.get())
+    if alpha < 0:
+        raise ValueError("α debe ser ≥ 0.")
+
+    # Estandarizar X (crítico para MLP)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = MLPClassifier(
+        hidden_layer_sizes=hidden_layers,
+        activation=activation,
+        alpha=alpha,
+        max_iter=2000,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                MLPClassifier(hidden_layer_sizes=hidden_layers,
+                              activation=activation, alpha=alpha,
+                              max_iter=2000, random_state=42),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"MLP (capas={hidden_layers}, act={activation}, α={alpha:g})",
+        "accuracy": float(acc),
+        "es_mlp_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    convergio = model.n_iter_ < 2000
+    conv_txt = (f"# Iteraciones = {model.n_iter_}  (convergió ✅)"
+                if convergio else
+                f"# Iteraciones = {model.n_iter_}  (⚠️ no convergió)")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN MLP (Multi-Layer Perceptron)
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Capas ocultas = {hidden_layers}    Activación = {activation}
+# α (L2) = {alpha:g}
+{conv_txt}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# MLP es una red neuronal con capas ocultas totalmente
+# conectadas. Con suficientes neuronas y datos, puede
+# aproximar cualquier función (teorema universal).
+# Capas = "10" (una capa) o "20,10" (dos capas).
+# Activación: relu (rápida), tanh (suave), logistic (sigmoide).
+# α regula la complejidad (más α = más regularización).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
+def clf_hist_gradient_boosting(x, y):
+    """Clasificador HistGradientBoosting (boosting rápido por histogramas)."""
+    global curva_clasificacion
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
+
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
+
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
+
+    n_iter = max(10, int(max_iter_hgb_var.get()))
+    lr = float(lr_hgb_var.get())
+    depth = max(1, int(depth_hgb_var.get()))
+    if lr <= 0 or lr > 1:
+        raise ValueError("Learning rate debe estar en (0, 1].")
+
+    # Estandarizar X (consistente con los demás)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
+
+    model = HistGradientBoostingClassifier(
+        max_iter=n_iter,
+        learning_rate=lr,
+        max_depth=depth,
+        random_state=42,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
+
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                HistGradientBoostingClassifier(max_iter=n_iter, learning_rate=lr,
+                                               max_depth=depth, random_state=42),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"HistGradientBoosting (iter={n_iter}, LR={lr:g}, prof={depth})",
+        "accuracy": float(acc),
+        "es_hgb_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN HISTGRADIENTBOOSTING
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Iteraciones = {n_iter}    LR = {lr:g}    Profundidad = {depth}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# HistGradientBoosting es la versión OPTIMIZADA
+# de Gradient Boosting en sklearn: usa histogramas
+# para acelerar el entrenamiento (inspirado en LightGBM).
+# Es más rápido que GradientBoostingClassifier y maneja
+# valores faltantes de forma nativa.
+# Mismos hiperparámetros clave: iteraciones, LR, profundidad.
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
 
 
 
@@ -6820,13 +8725,7 @@ def clf_knn(x, y):
 
 
 
-
-
-
-
-
-
-
+    
 # ======================================================================================================================= layout
 
 frm_ports = ttk.LabelFrame(root, text=" Serial")
@@ -7454,6 +9353,22 @@ eps_svr_var = tk.DoubleVar(value=0.1)
 k_knn_var = tk.IntVar(value=5)
 weights_knn_var = tk.StringVar(value="uniform")
 alpha_poisson_var = tk.DoubleVar(value=1e-4)
+nudos_gam_var = tk.IntVar(value=5)
+n_components_pls_var = tk.IntVar(value=2)
+kernel_kr_var = tk.StringVar(value="rbf")
+alpha_kr_var = tk.DoubleVar(value=1.0)
+nudos_gam_var = tk.IntVar(value=5)
+cv_auto_reg_var = tk.BooleanVar(value=False)
+kernel_gpr_var = tk.StringVar(value="RBF")
+alpha_gpr_var = tk.DoubleVar(value=1e-10)
+hidden_layers_mlpreg_var = tk.StringVar(value="20,10")
+activation_mlpreg_var = tk.StringVar(value="relu")
+alpha_mlpreg_var = tk.DoubleVar(value=0.0001)
+
+
+
+
+
 
 
 # ── Opciones dinámicas (grado, α, ρ) — ocultas salvo para métodos que apliquen ──
@@ -7581,6 +9496,93 @@ ent_reg_alpha_pois = tk.Entry(frm_reg_alpha_pois, textvariable=alpha_poisson_var
                                width=7, font=fnt, justify="right")
 ent_reg_alpha_pois.pack(side="left", padx=(0, 4))
 
+# — Nudos (GAM) —
+frm_reg_nudos_gam = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_nudos_gam, text="Nudos:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_nudos_gam = tk.Spinbox(frm_reg_nudos_gam, from_=2, to=20, increment=1,
+                                width=3, font=fnt, justify="right",
+                                textvariable=nudos_gam_var)
+spn_reg_nudos_gam.pack(side="left", padx=(0, 4))
+
+# — Componentes (PLS) —
+frm_reg_ncomp = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_ncomp, text="Componentes:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_ncomp = tk.Spinbox(frm_reg_ncomp, from_=1, to=10, increment=1,
+                            width=3, font=fnt, justify="right",
+                            textvariable=n_components_pls_var)
+spn_reg_ncomp.pack(side="left", padx=(0, 4))
+
+# — Kernel (Kernel Ridge) —
+frm_reg_kr_kernel = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_kr_kernel, text="Kernel:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_kr_kernel = ttk.Combobox(frm_reg_kr_kernel,
+                                  values=["rbf", "linear", "poly", "laplacian"],
+                                  state="readonly", width=8, font=fnt,
+                                  textvariable=kernel_kr_var)
+cmb_reg_kr_kernel.pack(side="left", padx=(0, 4))
+
+# — α (Kernel Ridge) —
+frm_reg_kr_alpha = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_kr_alpha, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_kr_alpha = tk.Entry(frm_reg_kr_alpha, textvariable=alpha_kr_var,
+                             width=6, font=fnt, justify="right")
+ent_reg_kr_alpha.pack(side="left", padx=(0, 4))
+
+# — Componentes (PLS) —
+frm_reg_ncomp = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_ncomp, text="Componentes:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_ncomp = tk.Spinbox(frm_reg_ncomp, from_=1, to=10, increment=1,
+                            width=3, font=fnt, justify="right",
+                            textvariable=n_components_pls_var)
+spn_reg_ncomp.pack(side="left", padx=(0, 4))
+
+# — CV auto (Ridge piloto) —
+frm_reg_cv_auto = tk.Frame(frm_reg_opts)
+chk_reg_cv_auto = tk.Checkbutton(frm_reg_cv_auto, text="CV auto",
+                                  variable=cv_auto_reg_var,
+                                  font=fnt)
+chk_reg_cv_auto.pack(side="left", padx=(0, 4))
+
+# — Kernel (GPR) —
+frm_reg_gpr_kernel = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_gpr_kernel, text="Kernel:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_gpr_kernel = ttk.Combobox(frm_reg_gpr_kernel,
+                                   values=["RBF", "Matern", "RationalQuadratic"],
+                                   state="readonly", width=14, font=fnt,
+                                   textvariable=kernel_gpr_var)
+cmb_reg_gpr_kernel.pack(side="left", padx=(0, 4))
+
+# — alpha / ruido (GPR) —
+frm_reg_gpr_alpha = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_gpr_alpha, text="Ruido α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_gpr_alpha = tk.Entry(frm_reg_gpr_alpha, textvariable=alpha_gpr_var,
+                              width=8, font=fnt, justify="right")
+ent_reg_gpr_alpha.pack(side="left", padx=(0, 4))
+
+# — Capas ocultas (MLPRegressor) —
+frm_reg_mlp_layers = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_mlp_layers, text="Capas:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_mlp_layers = tk.Entry(frm_reg_mlp_layers, textvariable=hidden_layers_mlpreg_var,
+                               width=8, font=fnt, justify="right")
+ent_reg_mlp_layers.pack(side="left", padx=(0, 4))
+
+# — Activación (MLPRegressor) —
+frm_reg_mlp_act = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_mlp_act, text="Activ:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_reg_mlp_act = ttk.Combobox(frm_reg_mlp_act,
+                                values=["relu", "tanh", "logistic"],
+                                state="readonly", width=8, font=fnt,
+                                textvariable=activation_mlpreg_var)
+cmb_reg_mlp_act.pack(side="left", padx=(0, 4))
+
+# — α (MLPRegressor) —
+frm_reg_mlp_alpha = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_mlp_alpha, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_mlp_alpha = tk.Entry(frm_reg_mlp_alpha, textvariable=alpha_mlpreg_var,
+                              width=7, font=fnt, justify="right")
+ent_reg_mlp_alpha.pack(side="left", padx=(0, 4))
+
+
 
 
 
@@ -7601,43 +9603,46 @@ cmb_ajuste.bind("<<ComboboxSelected>>", _al_cambiar_ajuste)
 
 
 def _al_cambiar_reg(event=None):
-    """Muestra las opciones (G / α / ρ / ε / Umbral / Dir / τ) según el método."""
+    """Muestra las opciones (G / α / ρ / ε / Umbral / Dir / τ / Nudos / Kernel / Capas...) según el método."""
     metodo = cmb_reg.get().strip()
 
-    # Contenedor general
+    # ── 1. Contenedor general (UNA sola vez) ──
     if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net",
-                  "Polinomial", "Splines", "Robusta (Huber)", "Robusta (RANSAC)",
-                   "SVR",  "KNN", "Poisson", "Logística", "Stepwise", "Cuantiles"):
-        frm_reg_opts.pack(side="top", fill="x", pady=(2, 0))
+                  "Polinomial", "Splines", "GAM", "PLS", "Kernel Ridge",
+                  "GPR", "MLP", "Robusta (Huber)", "Robusta (RANSAC)",
+                  "SVR", "KNN", "Poisson", "Logística", "Stepwise", "Cuantiles"):
+        frm_reg_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_reg_fila1)
     else:
         frm_reg_opts.pack_forget()
 
-    # Grado
+    # ── 2. Cada sub-frame según el método ──
+
+    # Grado (Ridge/Lasso/EN/Polinomial/Stepwise)
     if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net",
                   "Polinomial", "Stepwise"):
         frm_reg_g.pack(side="left", padx=(0, 4))
     else:
         frm_reg_g.pack_forget()
 
-    # α
+    # α (Ridge/Lasso/EN)
     if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net"):
         frm_reg_alpha.pack(side="left", padx=(0, 4))
     else:
         frm_reg_alpha.pack_forget()
 
-    # ρ
+    # ρ (Elastic Net)
     if metodo == "Elastic Net":
         frm_reg_l1.pack(side="left", padx=(0, 4))
     else:
         frm_reg_l1.pack_forget()
- 
-    # ε
+
+    # ε (Huber)
     if metodo == "Robusta (Huber)":
         frm_reg_eps.pack(side="left", padx=(0, 4))
     else:
         frm_reg_eps.pack_forget()
 
-    # Umbral
+    # Umbral (Logística)
     if metodo == "Logística":
         frm_reg_umbral.pack(side="left", padx=(0, 4))
     else:
@@ -7663,7 +9668,7 @@ def _al_cambiar_reg(event=None):
         frm_reg_nudos.pack_forget()
         frm_reg_gspline.pack_forget()
 
-     # Kernel, C, ε (SVR)
+    # Kernel, C, ε (SVR)
     if metodo == "SVR":
         frm_reg_kernel.pack(side="left", padx=(0, 4))
         frm_reg_C.pack(side="left", padx=(0, 4))
@@ -7673,6 +9678,7 @@ def _al_cambiar_reg(event=None):
         frm_reg_C.pack_forget()
         frm_reg_eps_svr.pack_forget()
 
+    # Vecinos y Pesos (KNN)
     if metodo == "KNN":
         frm_reg_k.pack(side="left", padx=(0, 4))
         frm_reg_weights.pack(side="left", padx=(0, 4))
@@ -7685,8 +9691,52 @@ def _al_cambiar_reg(event=None):
         frm_reg_alpha_pois.pack(side="left", padx=(0, 4))
     else:
         frm_reg_alpha_pois.pack_forget()
-    
-        # Ocultar contenedor vacío
+
+    # Nudos (GAM)
+    if metodo == "GAM":
+        frm_reg_nudos_gam.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_nudos_gam.pack_forget()
+
+    # Componentes (PLS)
+    if metodo == "PLS":
+        frm_reg_ncomp.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_ncomp.pack_forget()
+
+    # Kernel y α (Kernel Ridge)
+    if metodo == "Kernel Ridge":
+        frm_reg_kr_kernel.pack(side="left", padx=(0, 4))
+        frm_reg_kr_alpha.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_kr_kernel.pack_forget()
+        frm_reg_kr_alpha.pack_forget()
+
+    # CV auto (Ridge piloto)
+    if metodo == "Ridge (L2)":
+        frm_reg_cv_auto.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_cv_auto.pack_forget()
+
+    # Kernel y alpha (GPR)
+    if metodo == "GPR":
+        frm_reg_gpr_kernel.pack(side="left", padx=(0, 4))
+        frm_reg_gpr_alpha.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_gpr_kernel.pack_forget()
+        frm_reg_gpr_alpha.pack_forget()
+
+    # Capas, Activación y α (MLPRegressor)
+    if metodo == "MLP":
+        frm_reg_mlp_layers.pack(side="left", padx=(0, 4))
+        frm_reg_mlp_act.pack(side="left", padx=(0, 4))
+        frm_reg_mlp_alpha.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_mlp_layers.pack_forget()
+        frm_reg_mlp_act.pack_forget()
+        frm_reg_mlp_alpha.pack_forget()
+
+    # ── 3. SIEMPRE AL FINAL: ocultar contenedor si quedó vacío ──
     tiene_hijos = any(w.winfo_manager() for w in frm_reg_opts.winfo_children())
     if not tiene_hijos:
         frm_reg_opts.pack_forget()
@@ -7708,13 +9758,11 @@ cmb_reg.bind("<<ComboboxSelected>>", _al_cambiar_reg)
 frm_clf_fila1 = tk.Frame(frm_clf)
 frm_clf_fila1.pack(side="top", fill="x")
 
-cmb_clf = ttk.Combobox(frm_clf_fila1, values=tipos_clasificacion,
-                       state="readonly", width=10, font=fnt)
+cmb_clf = ttk.Combobox(frm_clf_fila1, values=tipos_clasificacion, state="readonly", width=10, font=fnt)
 cmb_clf.set(" Método ")
 cmb_clf.pack(side="left", padx=(1,1))
 
-btn_clf = tk.Button(frm_clf_fila1, text=" 🚀 ", width=3, anchor="e",
-                    font=fnt, command=aplicar_clasificacion)
+btn_clf = tk.Button(frm_clf_fila1, text=" 🚀 ", width=4, anchor="e", font=fnt, command=aplicar_clasificacion)
 btn_clf.pack(side="right", padx=(1,1), pady=(1,1))
 
 # Fila 2: opciones dinámicas (ocultas por defecto)
@@ -7724,9 +9772,7 @@ frm_clf_opts = tk.Frame(frm_clf)
 # — Vecinos (KNN clasificador) —
 frm_clf_k = tk.Frame(frm_clf_opts)
 tk.Label(frm_clf_k, text="Vecinos:", font=fnt).pack(side="left", padx=(0, 1))
-spn_clf_k = tk.Spinbox(frm_clf_k, from_=1, to=50, increment=1,
-                        width=3, font=fnt, justify="right",
-                        textvariable=k_clf_var)
+spn_clf_k = tk.Spinbox(frm_clf_k, from_=1, to=50, increment=1, width=3, font=fnt, justify="right", textvariable=k_clf_var)
 spn_clf_k.pack(side="left", padx=(0, 4))
 
 # — Pesos (KNN clasificador) —
@@ -7745,6 +9791,115 @@ chk_clf_cv = tk.Checkbutton(frm_clf_cv, text="CV 5-fold",
                              font=fnt)
 chk_clf_cv.pack(side="left", padx=(0, 4))
 
+# — Profundidad (Decision Tree) —
+frm_clf_depth = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_depth, text="Profundidad:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_depth = tk.Spinbox(frm_clf_depth, from_=1, to=20, increment=1,
+                            width=3, font=fnt, justify="right",
+                            textvariable=depth_clf_var)
+spn_clf_depth.pack(side="left", padx=(0, 4))
+
+# — Criterio (Decision Tree) —
+frm_clf_criterion = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_criterion, text="Criterio:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_clf_criterion = ttk.Combobox(frm_clf_criterion,
+                                  values=["gini", "entropy"],
+                                  state="readonly", width=8, font=fnt,
+                                  textvariable=criterion_clf_var)
+cmb_clf_criterion.pack(side="left", padx=(0, 4))
+
+# — Árboles (Random Forest) —
+frm_clf_trees = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_trees, text="Árboles:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_trees = tk.Spinbox(frm_clf_trees, from_=10, to=500, increment=10,
+                            width=4, font=fnt, justify="right",
+                            textvariable=n_estimators_clf_var)
+spn_clf_trees.pack(side="left", padx=(0, 4))
+
+# — Kernel (SVM clasificador) —
+frm_clf_kernel = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_kernel, text="Kernel:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_clf_kernel = ttk.Combobox(frm_clf_kernel,
+                              values=["rbf", "linear", "poly", "sigmoid"],
+                              state="readonly", width=7, font=fnt,
+                              textvariable=kernel_svm_clf_var)
+cmb_clf_kernel.pack(side="left", padx=(0, 4))
+
+# — C (SVM clasificador) —
+frm_clf_C = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_C, text="C:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_C = tk.Entry(frm_clf_C, textvariable=c_svm_clf_var,
+                     width=5, font=fnt, justify="right")
+ent_clf_C.pack(side="left", padx=(0, 4))
+
+# — Árboles (Gradient Boosting) —
+frm_clf_gb_trees = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_gb_trees, text="Árboles:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_gb_trees = tk.Spinbox(frm_clf_gb_trees, from_=10, to=500, increment=10,
+                               width=4, font=fnt, justify="right",
+                               textvariable=n_estimators_gb_var)
+spn_clf_gb_trees.pack(side="left", padx=(0, 4))
+
+# — Learning rate (Gradient Boosting) —
+frm_clf_gb_lr = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_gb_lr, text="LR:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_gb_lr = tk.Entry(frm_clf_gb_lr, textvariable=learning_rate_gb_var,
+                          width=5, font=fnt, justify="right")
+ent_clf_gb_lr.pack(side="left", padx=(0, 4))
+
+# — Profundidad (Gradient Boosting) —
+frm_clf_gb_depth = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_gb_depth, text="Prof:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_gb_depth = tk.Spinbox(frm_clf_gb_depth, from_=1, to=10, increment=1,
+                               width=3, font=fnt, justify="right",
+                               textvariable=depth_gb_var)
+spn_clf_gb_depth.pack(side="left", padx=(0, 4))
+
+# — Capas ocultas (MLP) —
+frm_clf_mlp_layers = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_mlp_layers, text="Capas:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_mlp_layers = tk.Entry(frm_clf_mlp_layers, textvariable=hidden_layers_mlp_var,
+                               width=8, font=fnt, justify="right")
+ent_clf_mlp_layers.pack(side="left", padx=(0, 4))
+
+# — Activación (MLP) —
+frm_clf_mlp_act = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_mlp_act, text="Activ:", font=fnt).pack(side="left", padx=(0, 1))
+cmb_clf_mlp_act = ttk.Combobox(frm_clf_mlp_act,
+                                values=["relu", "tanh", "logistic"],
+                                state="readonly", width=8, font=fnt,
+                                textvariable=activation_mlp_var)
+cmb_clf_mlp_act.pack(side="left", padx=(0, 4))
+
+# — α (MLP) —
+frm_clf_mlp_alpha = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_mlp_alpha, text="α:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_mlp_alpha = tk.Entry(frm_clf_mlp_alpha, textvariable=alpha_mlp_var,
+                              width=7, font=fnt, justify="right")
+ent_clf_mlp_alpha.pack(side="left", padx=(0, 4))
+
+# — Iteraciones (HistGradientBoosting) —
+frm_clf_hgb_iter = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_hgb_iter, text="Iter:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_hgb_iter = tk.Spinbox(frm_clf_hgb_iter, from_=10, to=500, increment=10,
+                               width=4, font=fnt, justify="right",
+                               textvariable=max_iter_hgb_var)
+spn_clf_hgb_iter.pack(side="left", padx=(0, 4))
+
+# — Learning rate (HistGradientBoosting) —
+frm_clf_hgb_lr = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_hgb_lr, text="LR:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_hgb_lr = tk.Entry(frm_clf_hgb_lr, textvariable=lr_hgb_var,
+                           width=5, font=fnt, justify="right")
+ent_clf_hgb_lr.pack(side="left", padx=(0, 4))
+
+# — Profundidad (HistGradientBoosting) —
+frm_clf_hgb_depth = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_hgb_depth, text="Prof:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_hgb_depth = tk.Spinbox(frm_clf_hgb_depth, from_=1, to=10, increment=1,
+                                width=3, font=fnt, justify="right",
+                                textvariable=depth_hgb_var)
+spn_clf_hgb_depth.pack(side="left", padx=(0, 4))
 
 
 
@@ -7754,11 +9909,12 @@ chk_clf_cv.pack(side="left", padx=(0, 4))
 
 
 def _al_cambiar_clf(event=None):
-    """Muestra las opciones (Vecinos, Pesos, CV) según el clasificador elegido."""
+    """Muestra las opciones según el clasificador elegido."""
     metodo = cmb_clf.get().strip()
 
     # Contenedor general
-    if metodo in ("KNN",):
+    if metodo in ("KNN", "Naive Bayes", "Decision Tree", "Random Forest",
+                  "SVM", "LDA", "QDA",  "Gradient Boosting", "HistGradientBoosting", "MLP"):
         frm_clf_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_clf_fila1)
     else:
         frm_clf_opts.pack_forget()
@@ -7771,8 +9927,52 @@ def _al_cambiar_clf(event=None):
         frm_clf_k.pack_forget()
         frm_clf_weights.pack_forget()
 
+    # Profundidad y Criterio (Decision Tree y Random Forest)
+    if metodo in ("Decision Tree", "Random Forest"):
+        frm_clf_depth.pack(side="left", padx=(0, 4))
+        frm_clf_criterion.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_depth.pack_forget()
+        frm_clf_criterion.pack_forget()
+
+    # Árboles (Random Forest)
+    if metodo == "Random Forest":
+        frm_clf_trees.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_trees.pack_forget()
+
+    # Kernel y C (SVM)
+    if metodo == "SVM":
+        frm_clf_kernel.pack(side="left", padx=(0, 4))
+        frm_clf_C.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_kernel.pack_forget()
+        frm_clf_C.pack_forget()
+
+    # Árboles, LR y Profundidad (Gradient Boosting)
+    if metodo == "Gradient Boosting":
+        frm_clf_gb_trees.pack(side="left", padx=(0, 4))
+        frm_clf_gb_lr.pack(side="left", padx=(0, 4))
+        frm_clf_gb_depth.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_gb_trees.pack_forget()
+        frm_clf_gb_lr.pack_forget()
+        frm_clf_gb_depth.pack_forget()
+
+        # Iteraciones, LR y Profundidad (HistGradientBoosting)
+    if metodo == "HistGradientBoosting":
+        frm_clf_hgb_iter.pack(side="left", padx=(0, 4))
+        frm_clf_hgb_lr.pack(side="left", padx=(0, 4))
+        frm_clf_hgb_depth.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_hgb_iter.pack_forget()
+        frm_clf_hgb_lr.pack_forget()
+        frm_clf_hgb_depth.pack_forget()
+
     # CV 5-fold (común a todos los clasificadores)
-    if metodo in ("KNN",):
+    if metodo in ("KNN", "Naive Bayes", "Decision Tree", "Random Forest",
+                  "SVM", "LDA", "QDA", "Gradient Boosting",
+                  "HistGradientBoosting", "MLP"):
         frm_clf_cv.pack(side="left", padx=(0, 4))
     else:
         frm_clf_cv.pack_forget()
@@ -7781,10 +9981,6 @@ def _al_cambiar_clf(event=None):
     tiene_hijos = any(w.winfo_manager() for w in frm_clf_opts.winfo_children())
     if not tiene_hijos:
         frm_clf_opts.pack_forget()
-
-cmb_clf.bind("<<ComboboxSelected>>", _al_cambiar_clf)
-
-
 
 
 
