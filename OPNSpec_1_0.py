@@ -13,6 +13,7 @@ import qrcode
 from PIL import ImageTk
 from datetime import datetime
 import os
+import sys
 import time
 import webbrowser
 import numpy as np
@@ -26,14 +27,14 @@ import re
 
 root = tk.Tk()
 root.title("OPNSpec V1.1")
-root.geometry("1238x860")
-root.minsize(650, 625)
+root.geometry("1238x880")
+root.minsize(900, 880)
 root.configure(bg="#333333")
 
 # ======================================================================================== icono de aplicación
 
 try:
-    root.iconphoto(False, tk.PhotoImage(file="Quiah.ico"))
+    root.iconbitmap("Quiah.ico")
 except Exception:
     pass
 
@@ -99,6 +100,7 @@ tipos_regresion = [
     "Kernel Ridge",
     "GPR",
     "MLP",
+    "XGBoost",
     "Robusta (Huber)",
     "Robusta (RANSAC)",
     "Theil-Sen",
@@ -122,12 +124,15 @@ tipos_clasificacion = [
     "Gradient Boosting",
     "HistGradientBoosting",
     "MLP",
-    # futuros: "Naive Bayes", "Decision Tree", "Random Forest", "SVM"
+    "XGBoost",
 ]
-
 
 curva_ajuste = None
 curva_regresion = None   # resultado del último método de regresión
+curva_clasificacion = None
+curva_calculo = None   # resultado del último cálculo (derivada o integral)
+tipos_calculo = [" Calcular", " 1° Derivada", " 2° Derivada", " Integral"]
+
 grado_reg_var = tk.IntVar(value=1)
 alpha_reg_var = tk.DoubleVar(value=1.0)
 tipo_test = ""
@@ -153,11 +158,10 @@ kernel_conv_var = tk.StringVar(value="1, 2, 1")   # 👈 valor por defecto
 gauss_n_var = tk.IntVar(value=2)          # número de gaussianas
 gauss_filas = []                          # lista de (varA, varMu, varSigma) — se reconstruye
 
-
 k_clf_var = tk.IntVar(value=5)
 weights_clf_var = tk.StringVar(value="uniform")
 cv_clf_var = tk.BooleanVar(value=False)
-curva_clasificacion = None
+
 depth_clf_var = tk.IntVar(value=5)
 criterion_clf_var = tk.StringVar(value="gini")
 n_estimators_clf_var = tk.IntVar(value=100)
@@ -173,7 +177,17 @@ max_iter_hgb_var = tk.IntVar(value=100)
 lr_hgb_var = tk.DoubleVar(value=0.1)
 depth_hgb_var = tk.IntVar(value=5)
 
+VID_PID_POR_PLACA = {
+    "ESP32":   [(0x10C4, 0xEA60), (0x1A86, 0x7523), (0x303A, 0x1001)],
+    "Arduino": [(0x2341, 0x0043), (0x2341, 0x0010), (0x0403, 0x6001), (0x1A86, 0x7523)],
+    "Pico":    [(0x2E8A, 0x0005)],
+}
+
 # ======================================================================================== guardadr cambios
+
+def ruta_recurso(ruta_relativa):
+    base_path = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base_path, ruta_relativa)
 
 def _actualizar_titulo():
     base = "OPNSpec V1.4 Beta"
@@ -732,7 +746,7 @@ def list_ports():
     if puertos:
         cmb_puertos.current(0)
     else:
-        cmb_puertos.set("Conecte ESP32")
+        cmb_puertos.set("Conecta un sistema")
 
 def conectar():
     casilla_comnt.insert(tk.END, "# Conectado" + " " + datetime.now().strftime('%Y_%m_%d-%H_%M_%S') + "\n")
@@ -756,7 +770,7 @@ def conectar():
         threading.Thread(target=leer_serial, daemon=True).start()
     except Exception as e:
         messagebox.showerror("Error", f"No se pudo conectar:\n{e}")
-
+        
 def leer_serial():
     global ser
     while ser and ser.is_open:
@@ -785,7 +799,7 @@ def desconectar():
     ser = None
     grabando = False
     generando = False
-    cmb_onda.set("Ninguna")
+    cmb_onda.set(" Señal")
     lbl_estado.config(text=" 🛸 Desconectado", foreground="red", font=("Arial", 11 , "bold"))
     btn_conct.config(state="normal")
     btn_dscon.config(state="disabled")
@@ -960,7 +974,7 @@ def sndcmd(cmd):                                                                
         except Exception as e:
             print("Error enviando comando:", e)
     else:
-        messagebox.showwarning("Error", "Conecte ESP32.")
+        messagebox.showwarning("Error", "Conecta un sistema.")
 
 #def sndcmd(cmd):
 #    try:
@@ -1461,10 +1475,19 @@ def replot():
     if curva_ajuste:
         ax.plot(curva_ajuste["x"], curva_ajuste["y"], color="#e74c3c", linewidth=0.75, linestyle="-", alpha=0.75,
                 label=f"Ajuste: {curva_ajuste['tipo']} (R²={curva_ajuste['r_squared']:.3f})")
+
+    # ── Cálculo: derivadas e integral ──
+    if curva_calculo:
+        ax.plot(curva_calculo["x"], curva_calculo["y"],
+                color=curva_calculo["color"], linewidth=2.2,
+                linestyle="-",
+                label=curva_calculo["tipo"], zorder=6)
+
     # ── Regresión: línea naranja (excepto Logística) ──
 
     # ── Múltiple OLS: scatter y_real vs y_predicho + diagonal y=x ──
     # ── Regresión: línea naranja (para métodos "genéricos") ──
+
     if (curva_regresion
             and not curva_regresion.get("es_logistica")
             and not curva_regresion.get("es_multiple")
@@ -1475,11 +1498,12 @@ def replot():
             and not curva_regresion.get("es_svr")
             and not curva_regresion.get("es_knn")
             and not curva_regresion.get("es_poisson")
-            and not curva_regresion.get("es_gam")
+            and not curva_regresion.get("es_gam") 
             and not curva_regresion.get("es_pls")
             and not curva_regresion.get("es_kr")
             and not curva_regresion.get("es_gpr")
             and not curva_regresion.get("es_mlp_reg")
+            and not curva_regresion.get("es_xgb")
        ):
        ax.plot(curva_regresion["x"], curva_regresion["y"],
                 color="#e67e22", linewidth=2.0, linestyle="--",
@@ -1629,6 +1653,13 @@ def replot():
                        edgecolors="white", linewidths=0.8,
                        label=f"Clase {c}", zorder=8)
 
+    # ── XGBoost: línea naranja intenso ──
+    if curva_regresion and curva_regresion.get("es_xgb"):
+        ax.plot(curva_regresion["x"], curva_regresion["y"],
+                color="#e67e22", linewidth=2.2, linestyle="-",
+                label=f"XGBoost (R²={curva_regresion['r_squared']:.3f})",
+                zorder=5)
+    
     # ── Naive Bayes: gaussianas por clase (opcional) ──
     if curva_clasificacion and curva_clasificacion.get("es_nb_clf"):
         mus = curva_clasificacion.get("mu_por_clase", [])
@@ -1706,22 +1737,24 @@ def _cmd_limpiar_aux():
     curvas_editadas = []
     
 def cmd_limpiar_todo():
-    global datos_x, datos_y, datos_x_orig, datos_y_orig, archivo_actual, curvas_cargadas, curvas_suavizadas, curva_ajuste, curvas_testeadas, curvas_editadas
-    hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas)
+    global datos_x, datos_y, datos_x_orig, datos_y_orig, archivo_actual, curvas_cargadas, curvas_suavizadas, curva_ajuste, curvas_testeadas, curvas_editadas, curva_regresion
+    hay_datos = (datos_x or datos_y or curvas_cargadas or curvas_suavizadas or archivo_actual or curva_ajuste or curvas_testeadas or curvas_editadas or curva_regresion or
+                curva_calculo)
     if hay_datos:
         confirmar = messagebox.askyesno("Limpiar", "¿ Limpiar todo ?\n\n",
             icon=messagebox.WARNING, default=messagebox.NO)
         if not confirmar:
             return
     archivo_actual = None
-    curva_ajuste = None 
     datos_x, datos_y = [], []
     lbl_archivo_actual.config(text=" 📂 ", font=("Arial", 10, "bold"))
     datos_x_orig, datos_y_orig = [], []
+    curva_ajuste = None 
     curvas_cargadas = []
     curvas_suavizadas = []
     curvas_testeadas = []
     curvas_editadas = []
+    curva_regresion = None
     cmb_ajuste.set(" Ajuste")
     cmb_filtros.set = [" Filtro"]
     casilla_comnt.delete("1.0", tk.END)
@@ -1741,6 +1774,7 @@ def cmd_limpiar_plot():
     curvas_suavizadas = []
     curvas_testeadas = []
     curvas_editadas = []
+    curva_calculo = []
     ax.grid(True, linestyle="--", alpha=0.5)
     canvas.draw_idle()
     return
@@ -1765,6 +1799,15 @@ def cmd_quitar_editado():
     eliminada = curvas_editadas.pop()
     replot()
 
+def cmd_quitar_calculo():
+    """Borra el último cálculo del plot."""
+    global curva_calculo
+    if curva_calculo is None:
+        messagebox.showinfo("Aviso", "No hay cálculo que borrar")
+        return
+    curva_calculo = None
+    replot()
+    
 def cmd_quitar_test():
     global curvas_testeadas
     if not curvas_testeadas:
@@ -2466,6 +2509,7 @@ def aplicar_regresion():
         elif metodo == "Kernel Ridge":       reg_kernel_ridge(x, y)
         elif metodo == "GPR":                reg_gpr(x, y)
         elif metodo == "MLP":                reg_mlp(x, y)
+        elif metodo == "XGBoost":            reg_xgboost(x, y)
         elif metodo == "Robusta (Huber)":    reg_huber(x, y)
         elif metodo == "Robusta (RANSAC)":   reg_ransac(x, y)
         elif metodo == "Theil-Sen":          reg_theilsen(x, y)
@@ -3425,7 +3469,101 @@ def reg_kernel_ridge(x, y):
     casilla_comnt.insert(tk.END, rep)
     casilla_comnt.see(tk.END)
     replot()
-    
+
+def reg_xgboost(x, y):
+    """Regresión XGBoost (eXtreme Gradient Boosting)."""
+    global curva_regresion
+    from xgboost import XGBRegressor
+
+    x = np.asarray(x, float)
+    y = np.asarray(y, float)
+    n = len(x)
+    if n < 10:
+        raise ValueError("Se necesitan al menos 10 puntos para XGBoost.")
+
+    n_iter = max(10, int(n_estimators_xgb_var.get()))
+    lr = float(lr_xgb_var.get())
+    depth = max(1, int(depth_xgb_var.get()))
+    if lr <= 0 or lr > 1:
+        raise ValueError("Learning rate debe estar en (0, 1].")
+
+    X = x.reshape(-1, 1)
+    model = XGBRegressor(
+        n_estimators=n_iter,
+        learning_rate=lr,
+        max_depth=depth,
+        objective="reg:squarederror",
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1,
+    )
+    model.fit(X, y)
+    y_hat = model.predict(X)
+
+    # Métricas
+    resid = y - y_hat
+    ss_res = float(resid @ resid)
+    ss_tot = float(((y - y.mean()) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else 0.0
+    dof = n - 2
+    r2_adj = 1.0 - (1.0 - r2) * (n - 1) / dof if dof > 0 else float("nan")
+    rmse = float(np.sqrt(ss_res / n))
+
+    # AIC/BIC aproximados
+    ss_res_ef = ss_res if (ss_tot > 0 and ss_res > 1e-10 * ss_tot) else 0.0
+    if ss_res_ef > 0:
+        ll = n * np.log(ss_res_ef / n) + n * (1 + np.log(2 * np.pi))
+        aic = 2 * 2 - 2 * ll
+        bic = 2 * np.log(n) - 2 * ll
+    else:
+        aic = -1e6 + 4
+        bic = -1e6 + 2 * np.log(n)
+
+    # Curva suave para el plot
+    xs = np.linspace(x.min(), x.max(), 300)
+    ys = model.predict(xs.reshape(-1, 1))
+
+    # Guardar
+    idx = np.argsort(xs)
+    curva_regresion = {
+        "x": list(map(float, xs[idx])),
+        "y": list(map(float, ys[idx])),
+        "tipo": f"XGBoost (iter={n_iter}, LR={lr:g}, prof={depth})",
+        "params": f"XGBoost con {n_iter} árboles (no tiene forma explícita)",
+        "r_squared": float(r2),
+        "es_xgb": True,
+    }
+
+    # Importancia de features
+    importancias = model.feature_importances_
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 📈 REGRESIÓN XGBOOST
+# ═══════════════════════════════════════════
+# Modelo : {curva_regresion['params']}
+# Iteraciones = {n_iter}    LR = {lr:g}    Profundidad = {depth}
+# n      = {n}
+# R²     = {r2:.6f}
+# R² adj = {r2_adj:.6f}   (aprox., XGBoost no tiene dof clásico)
+# RMSE   = {rmse:.6f}
+# AIC    = {_fmt_aic(aic)}   (aprox.)
+# BIC    = {_fmt_aic(bic)}   (aprox.)
+# ─── Importancia de features ────────────────
+# x = {importancias[0]:.6f}
+# ─── Nota ───────────────────────────────────
+# XGBoost es una implementación optimizada de
+# Gradient Boosting: usa histogramas, paralelización
+# y regularización incorporada (L1/L2).
+# Es el "estado del arte" en datos tabulares.
+# LR pequeño → más árboles necesarios, mejor generalización.
+# Profundidad alta → árboles más complejos (riesgo de sobreajuste).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
 def reg_huber(x, y):
     """Regresión Robusta (Huber) — resistente a outliers."""
     global curva_regresion
@@ -4964,13 +5102,6 @@ def cmd_quitar_clasificacion():
     curva_clasificacion = None
     replot()
 
-
-
-
-
-
-
-    
 # ======================================================================================== Funciónes
 
 def cmd_genfnc():
@@ -4988,9 +5119,10 @@ def cmd_genfnc():
         generando = False
         return
     if frq == 0:
-        cmb_onda.set(" Función")
+        cmb_onda.set(" Señal")
+    print(f"GENFNC:{frm},{frq}")
     sndcmd(f"GENFNC:{frm},{frq}")
-
+    
 # ======================================================================================== plott his
     
 def cmd_graficar_desde_casilla():
@@ -7124,7 +7256,7 @@ def _construir_controles_termo(cont, tipo):
         ttk.Label(cont, text="C:", font=fnt).pack(side="left", padx=(0, 1))
         tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=termo_C_str).pack(side="left", padx=(0, 6))        
         
-        btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
+        btn_aplicar = tk.Button(cont, text=" 🚀", width=12, font=fnt, command=_aplicar_coeficientes_sh)
         btn_aplicar.pack(side="left", padx=(4, 6))
         
         btn_SH = tk.Button(cont, text="Calculadora S-H", font=fnt, command=_prnt_aviso)
@@ -7141,7 +7273,7 @@ def _construir_controles_termo(cont, tipo):
         ttk.Label(cont, text=" Delta : ", font=fnt).pack(side="left", padx=(4, 1))
         tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=Dpt100_str).pack(side="left", padx=(0, 4))
 
-        btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_pt100)
+        btn_aplicar = tk.Button(cont, text=" 🚀", width=12, font=fnt, command=_aplicar_pt100)
         btn_aplicar.pack(side="left", padx=(4, 6))
     
     elif tipo == "Tipo_K":
@@ -7169,7 +7301,7 @@ def _construir_controles_spec(cont, tipo):
         btn_aplicar = tk.Button(cont, text=" Linea Base ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
         btn_aplicar.pack(side="left", padx=(4, 6))
         
-        btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
+        btn_aplicar = tk.Button(cont, text=" 🚀", width=12, font=fnt, command=_aplicar_coeficientes_sh)
         btn_aplicar.pack(side="left", padx=(4, 6))
 
         frm_cal_ntc = ttk.Frame(cont)
@@ -7184,21 +7316,21 @@ def _construir_controles_spec(cont, tipo):
 def _construir_controles_horno(cont, tipo):
     if tipo == "Plástico":
         ttk.Label(cont, text="Temp. inicial : ", font=fnt).pack(side="left", padx=(4, 1))
-        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_A_str).pack(side="left", padx=(0, 4))
+        tk.Entry(cont, width=5, font=fnt, justify="right", textvariable=horno_A_str).pack(side="left", padx=(0, 4))
 
         ttk.Label(cont, text="Temp. Objetivo : ", font=fnt).pack(side="left", padx=(4, 1))
-        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_B_str).pack(side="left", padx=(0, 4))        
+        tk.Entry(cont, width=5, font=fnt, justify="right", textvariable=horno_B_str).pack(side="left", padx=(0, 4))        
 
         ttk.Label(cont, text="Tiempo de rampa : ", font=fnt).pack(side="left", padx=(4, 1))
-        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_C_str).pack(side="left", padx=(0, 4))
+        tk.Entry(cont, width=5, font=fnt, justify="right", textvariable=horno_C_str).pack(side="left", padx=(0, 4))
         
         ttk.Label(cont, text="Tiempo de ciclo : ", font=fnt).pack(side="left", padx=(4, 1))
-        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_D_str).pack(side="left", padx=(0, 4))
+        tk.Entry(cont, width=5, font=fnt, justify="right", textvariable=horno_D_str).pack(side="left", padx=(0, 4))
 
         ttk.Label(cont, text="Max Potencia PWM : ", font=fnt).pack(side="left", padx=(4, 1))
-        tk.Entry(cont, width=12, font=fnt, justify="right", textvariable=horno_E_str).pack(side="left", padx=(0, 4))
+        tk.Entry(cont, width=5, font=fnt, justify="right", textvariable=horno_E_str).pack(side="left", padx=(0, 4))
 
-        btn_aplicar = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_aplicar_coeficientes_sh)
+        btn_aplicar = tk.Button(cont, text=" 🚀", width=12, font=fnt, command=_aplicar_coeficientes_sh)
         btn_aplicar.pack(side="left", padx=(4, 6))
 
 def _aplicar_coeficientes_sh():
@@ -7256,7 +7388,7 @@ def _construir_casillas_NTC(cont):
     ttk.Label(cont, text="R1:", font=("Arial", 9, "bold")).grid( row=1, column=4, padx=(2, 4), pady=(0, 1))
     tk.Entry(cont, width=6, font=fnt, justify="right",textvariable=ntc_R1).grid(row=1, column=5, padx=2, pady=1)
     
-    btn_cal = tk.Button(cont, text=" 🚀 ", width=12, font=fnt, command=_calcular_ABC)
+    btn_cal = tk.Button(cont, text=" 🚀", width=12, font=fnt, command=_calcular_ABC)
     btn_cal.grid(row=1, column=6, columnspan=12, pady=(4, 2), padx=4, sticky="ew")
 
 def _calcular_ABC():
@@ -7412,6 +7544,7 @@ def aplicar_clasificacion():
         elif metodo == "Gradient Boosting":  clf_gradient_boosting(x, y)
         elif metodo == "MLP":                clf_mlp(x, y)
         elif metodo == "HistGradientBoosting": clf_hist_gradient_boosting(x, y)
+        elif metodo == "XGBoost":            clf_xgboost(x, y)
         else:
             messagebox.showinfo("Aviso", f"'{metodo}' aún no implementado")
     except Exception as e:
@@ -8719,20 +8852,136 @@ def clf_hist_gradient_boosting(x, y):
     casilla_comnt.see(tk.END)
     replot()
 
+def clf_xgboost(x, y):
+    """Clasificador XGBoost (eXtreme Gradient Boosting)."""
+    global curva_clasificacion
+    from xgboost import XGBClassifier
+    from sklearn.preprocessing import StandardScaler
+    from sklearn.model_selection import cross_val_score, StratifiedKFold
+    from sklearn.metrics import (accuracy_score, precision_score,
+                                 recall_score, f1_score,
+                                 confusion_matrix)
 
+    x = np.asarray(x, float)
+    y = np.asarray(y)
+    n = len(x)
 
+    clases = np.unique(y)
+    n_clases = len(clases)
+    if n_clases < 2:
+        raise ValueError("Se necesitan al menos 2 clases en y.")
+    if n < 5 * n_clases:
+        raise ValueError(
+            f"Con {n_clases} clases, se recomiendan al menos "
+            f"{5*n_clases} puntos (tienes {n})."
+        )
 
+    n_iter = max(10, int(n_estimators_xgb_var.get()))
+    lr = float(lr_xgb_var.get())
+    depth = max(1, int(depth_xgb_var.get()))
+    if lr <= 0 or lr > 1:
+        raise ValueError("Learning rate debe estar en (0, 1].")
 
+    # Estandarizar X (consistente con los demás)
+    scaler = StandardScaler()
+    Xs = scaler.fit_transform(x.reshape(-1, 1))
 
+    model = XGBClassifier(
+        n_estimators=n_iter,
+        learning_rate=lr,
+        max_depth=depth,
+        objective="multi:softprob" if n_clases > 2 else "binary:logistic",
+        tree_method="hist",
+        random_state=42,
+        n_jobs=1,
+    )
+    model.fit(Xs, y)
+    y_pred = model.predict(Xs)
 
-    
+    # Métricas
+    acc = accuracy_score(y, y_pred)
+    prec = precision_score(y, y_pred, average="macro", zero_division=0)
+    rec = recall_score(y, y_pred, average="macro", zero_division=0)
+    f1 = f1_score(y, y_pred, average="macro", zero_division=0)
+    cm = confusion_matrix(y, y_pred, labels=clases)
+
+    # CV opcional
+    cv_score = None
+    cv_std = None
+    if cv_clf_var.get():
+        try:
+            cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+            scores = cross_val_score(
+                XGBClassifier(n_estimators=n_iter, learning_rate=lr,
+                              max_depth=depth, tree_method="hist",
+                              random_state=42, n_jobs=1),
+                Xs, y, cv=cv, scoring="accuracy"
+            )
+            cv_score = float(scores.mean())
+            cv_std = float(scores.std())
+        except Exception as e:
+            cv_score = float("nan")
+            cv_std = float("nan")
+            messagebox.showwarning("Aviso", f"No se pudo hacer CV:\n{e}")
+
+    # Fronteras
+    fronteras = _fronteras_de_clase(model, scaler, float(x.min()), float(x.max()))
+
+    # Guardar para el plot
+    curva_clasificacion = {
+        "x": list(map(float, x)),
+        "y": list(map(float, y)),
+        "y_pred": list(map(float, y_pred)),
+        "clases": list(map(float, clases)),
+        "tipo": f"XGBoost (iter={n_iter}, LR={lr:g}, prof={depth})",
+        "accuracy": float(acc),
+        "es_xgb_clf": True,
+        "fronteras": fronteras,
+    }
+
+    # Reporte
+    lineas_cm = []
+    encabezado = "Real\\Pred " + " ".join(f"{c:>6}" for c in clases)
+    lineas_cm.append(f"# {encabezado}")
+    for i, c in enumerate(clases):
+        fila = " ".join(f"{cm[i,j]:>6d}" for j in range(n_clases))
+        lineas_cm.append(f"# {str(c):>8} {fila}")
+
+    cv_txt = ""
+    if cv_score is not None:
+        cv_txt = f"# CV 5-fold accuracy = {cv_score:.4f} ± {cv_std:.4f}\n"
+
+    rep = f"""
+# ═══════════════════════════════════════════
+# 🎯 CLASIFICACIÓN XGBOOST
+# ═══════════════════════════════════════════
+# Modelo : {curva_clasificacion['tipo']}
+# n = {n}    clases = {n_clases} ({', '.join(str(c) for c in clases)})
+# Iteraciones = {n_iter}    LR = {lr:g}    Profundidad = {depth}
+# ─── Métricas (train) ───────────────────────
+# Accuracy  = {acc:.4f}
+# Precisión = {prec:.4f}   (macro)
+# Recall    = {rec:.4f}   (macro)
+# F1        = {f1:.4f}   (macro)
+{cv_txt}# ─── Matriz de confusión ────────────────────
+{chr(10).join(lineas_cm)}
+# ─── Nota ───────────────────────────────────
+# XGBoost es una implementación optimizada de
+# Gradient Boosting: usa histogramas, paralelización
+# y regularización incorporada (L1/L2).
+# Es el "estado del arte" en datos tabulares.
+# LR pequeño → más árboles necesarios, mejor generalización.
+# Profundidad alta → árboles más complejos (riesgo de sobreajuste).
+# ═══════════════════════════════════════════
+"""
+    casilla_comnt.insert(tk.END, rep)
+    casilla_comnt.see(tk.END)
+    replot()
+
 # ======================================================================================================================= layout
 
 frm_ports = ttk.LabelFrame(root, text=" Serial")
 frm_ports.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
-
-frm_parms = ttk.LabelFrame(root, text=" Parámetros")
-frm_parms.pack(fill="x", side="top", padx=(4,4), pady=(2,2))
 
 main = tk.Frame(root, bg="#333333")
 main.pack(fill="both", side="top", expand=True, padx=(4,4), pady=(2,2))
@@ -8759,8 +9008,20 @@ frm_btndts.pack(side="bottom", fill="x", padx=(4,4), pady=(2, 0))
 frm_sistm = ttk.LabelFrame(root, text=" Sistema")
 frm_sistm.pack(fill="x", side="top", padx=(4,4), pady=(4, 2))
 
-# =============================================================== frame botones
- 
+# ======================================================================================================================= frm_botns
+
+frm_parms = ttk.LabelFrame(frm_botns, text=" Parámetros")
+frm_parms.pack(fill="x", side="top", padx=(4,4), pady=(2,2))
+
+frm_interv = tk.Frame(frm_parms)
+frm_interv.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(2,2))
+
+frm_promed = tk.Frame(frm_parms)
+frm_promed.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(2,2))
+
+frm_prtadc = tk.Frame(frm_parms)
+frm_prtadc.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(2,2))
+
 frm_btncmd = ttk.LabelFrame(frm_botns, text=" Observar")
 frm_btncmd.pack(side="top", fill="x", padx=(4,4), pady=(0,4))
 
@@ -8774,9 +9035,12 @@ frm_playc = tk.Frame(frm_btncmd, width=10)
 frm_playc.pack(side="top", fill="x")
 
 frm_playd = tk.Frame(frm_btncmd, width=16)
-
+ 
 frm_stats  = ttk.LabelFrame(frm_botns, text=" Estadísticos")
 frm_stats.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
+
+frm_calcl  = ttk.LabelFrame(frm_botns, text=" Cálculo")
+frm_calcl.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
 
 frm_tests  = ttk.LabelFrame(frm_botns, text="Tests")
 frm_tests.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(1,0))
@@ -8785,23 +9049,25 @@ frm_frmtst = ttk.Frame(frm_tests)
 frm_frmtst.pack(side="top", padx=(1,0), pady=(1,1), fill="x")
 
 frm_filtro = ttk.LabelFrame(frm_botns, text=" Filtros")
-frm_filtro.pack(side="top", fill="x", padx=(2,4), pady=(2,2))
+frm_filtro.pack(side="top", fill="x", padx=(4,4), pady=(2,2))
 
-frm_file = ttk.Frame(frm_filtro)
-frm_file.pack(side="top", fill="x", padx=(2,0), pady=(1,1))
+frm_file   = ttk.Frame(frm_filtro)
+frm_file.pack(side="top", fill="x", padx=(1,0), pady=(1,1))
 
 frm_fit    = ttk.LabelFrame(frm_botns, text=" Ajuste")
-frm_fit.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(2,2))
+frm_fit.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(2,2))
 
 frm_adj    = tk.Frame(frm_fit, width=10)
 frm_adj.pack(side="top", padx=(1,0), fill="x")
 
-frm_clf = ttk.LabelFrame(frm_botns, text=" Clasificación")
-frm_clf.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
+frm_clf    = ttk.LabelFrame(frm_botns, text=" Clasificación")
+frm_clf.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
+
+frm_gen    = ttk.LabelFrame(frm_botns, text=" Generar")
+frm_gen.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
 
 frm_clean  = ttk.LabelFrame(frm_botns, text="Limpiar")
-frm_clean.pack(side="top", fill="both", expand=False, padx=(4,4), pady=(4,2))
-
+frm_clean.pack(side="top", fill="x", expand=False, padx=(4,4), pady=(4,2))
 
 # ======================================================================================== botones serial
 
@@ -8824,139 +9090,70 @@ lbl_estado.pack(side="right", padx=(4,4), pady=(1,1))
 
 # ======================================================================================== botones parámetros
 
-lbl_intervalo = tk.Label(frm_parms, text=" Lapso :", font=fnt)
+lbl_intervalo = tk.Label(frm_interv, text="Intervalo (ms) : ", font=fnt)
 lbl_intervalo.pack(side="left", padx=(4, 0), pady=(1,1))
-
-spn_intervalo = tk.Spinbox(frm_parms, from_=1, to=60_000, increment=1000, width=5, font=fnt, justify="right")
+spn_intervalo = tk.Spinbox(frm_interv, from_=1, to=60_000, increment=1000, width=4, font=fnt, justify="right")
 spn_intervalo.delete(0, tk.END)
 spn_intervalo.insert(0, "1000")
-spn_intervalo.pack(side="left", padx=(0,2))
+spn_intervalo.pack(side="right", padx=(0,2))
 
-tk.Label(frm_parms, text="ms.", font=fnt).pack(side="left", padx=(0,2), pady=(1,1))
-
-lbl_prom = tk.Label(frm_parms, text=" Promedio :", font=fnt)
+lbl_prom = tk.Label(frm_promed, text="Observaciones : ", font=fnt)
 lbl_prom.pack(side="left", padx=(4, 0))
-
-spn_prom = tk.Spinbox(frm_parms, from_=1, to=1000, increment=100, width=4, font=fnt, justify="right")
+spn_prom = tk.Spinbox(frm_promed, from_=1, to=1000, increment=100, width=4, font=fnt, justify="right")
 spn_prom.delete(0, tk.END)
 spn_prom.insert(0, "10")
-spn_prom.pack(side="left", padx=(0,4))
+spn_prom.pack(side="right", padx=(0,2))
 
-tk.Label(frm_parms, text=" Obs.", font=fnt).pack(side="left", padx=(0,4))
-
-lbl_portadca = tk.Label(frm_parms, text="ADC A :", font=fnt)
+lbl_portadca = tk.Label(frm_prtadc, text="Puerto ADC : ", font=fnt)
 lbl_portadca.pack(side="left", padx=(4, 0))
-
-spn_portadca = tk.Spinbox(frm_parms, values=[0] + list(range(34, 40)), increment=1, width=4, font=fnt, justify="right")
+spn_portadca = tk.Spinbox(frm_prtadc, values=[0] + list(range(34, 40)), increment=1, width=4, font=fnt, justify="right")
 spn_portadca.delete(0, tk.END)
 spn_portadca.insert(0, "34")
-spn_portadca.pack(side="left", padx=(4,4))
-tk.Label(frm_parms, text=".", font=fnt).pack(side="right", padx=(0,0))
+spn_portadca.pack(side="right", padx=(0,2))
 
-#lbl_portadcb = tk.Label(frm_parms, text="ADC B: ", font=fnt)
-#lbl_portadcb.pack(side="left", padx=(4, 0))
-
-#spn_portadcb = tk.Spinbox(frm_parms, values=[0] + list(range(34, 40)), increment=1, width=4, font=fnt, justify="right")
-#spn_portadcb.delete(0, tk.END)
-#spn_portadcb.insert(0, "0")
-#spn_portadcb.pack(side="left", padx=(0,0))
-#tk.Label(frm_parms, text=".", font=fnt).pack(side="left", padx=(0,4))
-
-def cmd_pwdac():
-    global prt, pot, grabando, prtdac, potdac  # variables globales donde guardas el puerto e intensidad
-    if ser is None or not ser.is_open:
-        messagebox.showwarning("Aviso", " Conecta ESP32. ")
-        return
-    prt = int(spn_portdac.get())
-    pot = int(spn_powdac.get()) 
-    if prt not in (0, 25, 26):
-        messagebox.showerror("Aviso", " Puerto DAC debe ser 25 o 26 ")
-        return
-    if not (0 <= pot <= 255):
-        messagebox.showerror("Aviso", " Intensidad debe ser [0, 255] ")
-        return
-    if prt !=0 and pot >= 0 :
-        try:
-            prtdac = int(spn_portdac.get())
-            if prtdac not in (0, 25, 26):
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Error", "DAC = [25,26]")
-            grabando = False
-            return
-        try:
-            potdac = int(spn_powdac.get())
-            if potdac < 0 or potdac > 255:
-                raise ValueError
-        except ValueError:
-            messagebox.showerror("Error", "Pot.DAC = [0,255]")
-            grabando = False
-            return
-        print(f"VOLDAC:{prtdac},{potdac}")
-        sndcmd(f"VOLDAC:{prtdac},{potdac}")
-#        sndcmd(f"VOLDAC:{prtdac},{pot}")
-#    try:
-
-#    except (ValueError, TypeError):
-#        messagebox.showerror("Aviso", " Valores inválidos en Puerto o Intensidad ")
+#def cmd_pwdac():
+#    global prt, pot, grabando, prtdac, potdac
+#    if ser is None or not ser.is_open:
+#        messagebox.showwarning("Aviso", " Conecta ESP32. ")
 #        return
-#    cmd = f"FUENTE:{prt},{pot}"
-#    print(cmd)      # debug: lo ves en consola Python
-#    sndcmd(cmd)
-    
-    # 4) Actualizar el icono SOLO si el envío fue bien
-    btn_pwdac.config(text="🌕" if pot > 0 else "🌑")
+#    prt = int(spn_portdac.get())
+#    pot = int(spn_powdac.get()) 
+#    if prt not in (0, 25, 26):
+#        messagebox.showerror("Aviso", " Puerto DAC debe ser 25 o 26 ")
+#        return
+#    if not (0 <= pot <= 255):
+#        messagebox.showerror("Aviso", " Intensidad debe ser [0, 255] ")
+#        return
+#    if prt !=0 and pot >= 0 :
+#        try:
+#            prtdac = int(spn_portdac.get())
+#            if prtdac not in (0, 25, 26):
+##                raise ValueError
+#        except ValueError:
+#            messagebox.showerror("Error", "DAC = [25,26]")
+#            grabando = False
+#            return
+#        try:
+#            potdac = int(spn_powdac.get())
+#            if potdac < 0 or potdac > 255:
+#                raise ValueError
+#        except ValueError:
+#            messagebox.showerror("Error", "Pot.DAC = [0,255]")
+#            grabando = False
+#            return
+#        sndcmd(f"VOLDAC:{prtdac},{potdac}")
 
-lbl_portdac = tk.Label(frm_parms, text="DAC: ", font=fnt)
-lbl_portdac.pack(side="left", padx=(0, 4))
+# ================================================================================================================================================ botones medición
 
-spn_portdac = tk.Spinbox(frm_parms, values=[0] + list(range(25, 27)), increment=1, width=4, font=fnt, justify="right")
-spn_portdac.delete(0, tk.END)
-spn_portdac.insert(0, "25")
-spn_portdac.pack(side="left", padx=(4,4))
-tk.Label(frm_parms, text=".", font=fnt).pack(side="left", padx=(0,4))
+btn_play_ = tk.Button(frm_playa, text="▶ Play", width=13, bg="#2ecc71", activebackground="#27ae60", command=toggle_grabacion, state="disabled")
+btn_play_.pack(padx=(1,1), pady=(4,2), side="left")
 
-lbl_powdac = tk.Label(frm_parms, text="I. DAC: ", font=fnt, justify="right")
-lbl_powdac.pack(side="left", padx=(4, 4))
+btn_plays = tk.Button(frm_playa, text=" ⏸️ ", width=4, bg="#2ecc71", activebackground="#27ae60", command=cmd_single_rec, state="disabled")
+btn_plays.pack(padx=(1,1), pady=(4,2), side="right", fill="x")
 
-spn_powdac = tk.Spinbox(frm_parms, from_=0, to=255, increment=1, width=4, font=fnt, justify="right")
-spn_powdac.delete(0, tk.END)
-spn_powdac.insert(0, "0")
-spn_powdac.pack(side="left", padx=(4,4))
-tk.Label(frm_parms, text="bits", font=fnt).pack(side="left", padx=(2,4))
-
-btn_pwdac = tk.Button(frm_parms, text="🌑", width=2, anchor="w", font=("Arial", 12), command=cmd_pwdac )                                 #        🎵
-btn_pwdac.pack(side="left", padx=(5,1), pady=(1,1))
-
-cmb_onda = ttk.Combobox(frm_parms, state="readonly", font=fnt, width=8, justify="right")
-cmb_onda["values"] = [" Función", "Seno", "Cuadrada", "Triangular", "Sierra"]
-cmb_onda.set("Función")
-cmb_onda.pack(side="left", padx=(5,1))
-
-lbl_Frecuencia = tk.Label(frm_parms, text="Frq", font=fnt, justify="right")
-lbl_Frecuencia.pack(side="left", padx=(4, 4))
-
-spn_onda = tk.Spinbox(frm_parms, from_=0, to=312, increment=1, width=4, font=fnt, justify="right")
-spn_onda.delete(0, tk.END)
-spn_onda.insert(0, "1")
-spn_onda.pack(side="left", padx=(4,4))
-
-tk.Label(frm_parms, text="Hz.", font=fnt).pack(side="left", padx=(2,4))
-
-btn_onda = tk.Button(frm_parms, text="🎵 ", width=2, anchor="w", font=("Arial", 12), command=cmd_genfnc)                                 #        🎵
-btn_onda.pack(side="left", fill="x", padx=(5,1), pady=(1,1))
-
-# ================================================================================================================================================ botones medición 📏
-
-btn_play = tk.Button(frm_playa, text="▶ Play", width=13, bg="#2ecc71", activebackground="#27ae60", command=toggle_grabacion, state="disabled")
-btn_play.pack(padx=(1,1), pady=(4,2), side="left")
-
-btn_playa = tk.Button(frm_playa, text=" ⏸️ ", width=4, bg="#2ecc71", activebackground="#27ae60", command=cmd_single_rec, state="disabled")
-btn_playa.pack(padx=(1,1), pady=(4,2), side="right", fill="x")
-
-btn_dona = tk.Button(frm_playb, text=" Ayudar ", width=16, anchor="w", font=("Arial", 10, "bold"),
+btn_donar = tk.Button(frm_playb, text=" Ayudar ", width=16, anchor="w", font=("Arial", 10, "bold"),
                      command=lambda: mostrar_qr(contenido="DA3Q9SGF7QYk8LQtSTxBTeKYRy3Jp9mJgt", titulo=" DOGE Coin :"),)
-btn_dona.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
+btn_donar.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
 
 btn_guardar = tk.Menubutton(frm_playb, text=" Guardar", width=16, anchor="w", font=("Arial", 10, "bold"), bg="#ecf0f1", relief="raised")
 btn_guardar.pack(side="top", padx=(1,1), pady=(2,2), fill="x")
@@ -8989,16 +9186,110 @@ cmb_tiplot.set(" Línea")
 cmb_tiplot.pack(side="left",  padx=(1,1), pady=5)
 cmb_tiplot.bind("<<ComboboxSelected>>", _al_cambiar_tiplot)
 
-btn_applot = tk.Button(frm_playc, text=" 🚀", width=4, font=fnt, command=aplicarplot, state="normal") #activebackground="white", 
-btn_applot.pack(padx=(1,1), pady=(1,0), side="right", fill="x")
+btn_applot = tk.Button(frm_playc, text=" 🚀", width=4, font=fnt, command=aplicarplot, state="normal")
+btn_applot.pack(padx=(1,0), pady=(1,1), side="right", fill="x")
 
 tk.Label(frm_playd, text="Bins:", font=fnt, width=6, anchor="w").pack(side="left", padx=(0, 2), fill="x")
-tk.Spinbox(frm_playd, from_=2, to=25, increment=1, width=8, font=fnt, justify="right", textvariable=bins_hist_var).pack(side="right", padx=(4, 0))
+tk.Spinbox(frm_playd, from_=2, to=25, increment=1, width=8, font=fnt, justify="right", textvariable=bins_hist_var).pack(side="right", padx=(1, 0))
 
 # ================================================================================================================================================ botones stats
 
-btn_stats = tk.Button(frm_stats, text=" Estimar ", width=16, anchor="e", font=fnt, command=cmd_estadisticos)
-btn_stats.pack(padx=(1,1), pady=(2,2), side="top", fill="x")
+btn_calcul = tk.Button(frm_stats, text=" Estimar ", width=4, anchor="e", font=fnt, command=cmd_estadisticos)
+btn_calcul.pack(padx=(1,0), pady=(2,2), side="top", fill="x")
+
+# ================================================================================================================================================ botones cálculo
+
+
+def aplicar_calculo():
+    """Aplica el cálculo seleccionado (derivada o integral) a los datos originales."""
+    global curva_calculo
+    if not datos_x_orig or not datos_y_orig:
+        messagebox.showwarning("Aviso", "Carga datos primero")
+        return
+
+    tipo = cmb_calcul.get().strip()
+    if tipo in ("", "Calcular"):
+        return
+
+    x = np.asarray(datos_x_orig, float)
+    y = np.asarray(datos_y_orig, float)
+    n = len(x)
+    if n < 3:
+        messagebox.showwarning("Aviso", "Se necesitan al menos 3 puntos.")
+        return
+
+    # Verificar espaciado (opcional, pero informativo)
+    dx_vals = np.diff(x)
+    equiespaciado = np.allclose(dx_vals, dx_vals[0], rtol=1e-6, atol=1e-12) if len(dx_vals) > 0 else False
+
+    try:
+        if tipo == "1° Derivada":
+            dx = dx_vals[0]  # asumimos equiespaciado
+            dydx = np.diff(y) / dx
+            x_res = x[1:]
+            y_res = dydx
+            etiqueta = "1° Derivada"
+            color = "#e74c3c"
+            formula = f"dy/dx ≈ (y[i+1] − y[i]) / Δx   con Δx = {dx:.6g}"
+            extra = ""
+        elif tipo == "2° Derivada":
+            dx = dx_vals[0]
+            d2ydx2 = np.diff(y, 2) / (dx ** 2)
+            x_res = x[2:]
+            y_res = d2ydx2
+            etiqueta = "2° Derivada"
+            color = "#e67e22"
+            formula = f"d²y/dx² ≈ (y[i+2] − 2·y[i+1] + y[i]) / Δx²   con Δx = {dx:.6g}"
+            extra = ""
+        elif tipo == "Integral":
+            from scipy.integrate import cumulative_trapezoid
+            y_res = cumulative_trapezoid(y, x, initial=0)
+            x_res = x
+            etiqueta = "Integral acumulada"
+            color = "#27ae60"
+            formula = "∫ y dx ≈ Σ (y[i] + y[i+1])/2 · Δx   (regla del trapecio)"
+            total = float(y_res[-1])
+            extra = f"# Integral total (x₀ → xₙ) = {total:.6f}\n"
+        else:
+            return
+
+        curva_calculo = {
+            "x": list(map(float, x_res)),
+            "y": list(map(float, y_res)),
+            "tipo": etiqueta,
+            "color": color,
+        }
+
+        # Reporte
+        eq_txt = "sí" if equiespaciado else "NO (se usó Δx[0])"
+        rep = f"""
+# ═══════════════════════════════════════════
+# 📐 CÁLCULO: {etiqueta}
+# ═══════════════════════════════════════════
+# Datos de entrada : n = {n} puntos
+# Resultado        : {len(x_res)} puntos
+# Equiespaciado    : {eq_txt}
+# Fórmula          : {formula}
+{extra}# ═══════════════════════════════════════════
+"""
+        casilla_comnt.insert(tk.END, rep)
+        casilla_comnt.see(tk.END)
+        replot()
+
+    except Exception as e:
+        messagebox.showerror("Error", f"Cálculo falló:\n{e}")
+
+frm_calcl_fila1 = tk.Frame(frm_calcl)
+frm_calcl_fila1.pack(side="top", fill="x")
+
+cmb_calcul = ttk.Combobox(frm_calcl_fila1, values=tipos_calculo,
+                          state="readonly", width=10, font=fnt)
+cmb_calcul.set(" Calcular")
+cmb_calcul.pack(side="left", padx=(1, 1))
+
+btn_calcul = tk.Button(frm_calcl_fila1, text=" 🚀 ", width=3, font=fnt,
+                       command=aplicar_calculo)
+btn_calcul.pack(side="right", padx=(1, 1), pady=(1, 1))
 
 # ================================================================================================================================================ botones tests
 
@@ -9015,9 +9306,8 @@ cmb_tests.pack(side="left", padx=(1, 0), fill="x")
 cmb_tests.bind("<<ComboboxSelected>>", _al_cambiar_test)
 
 frm_tsta = tk.Frame(frm_tests, width=14)
-#frm_tsta.pack(side="top", fill="x")
 
-btn_test = tk.Button(frm_frmtst, text=" 🚀 ", width=4, anchor="c", font=fnt, command=cmd_tst)
+btn_test = tk.Button(frm_frmtst, text=" 🚀", width=4, anchor="c", font=fnt, command=cmd_tst)
 btn_test.pack(side="right", padx=(1, 0), pady=(1,1), fill="x")
 
 tk.Label(frm_tsta, text="α:", width=5, font=fnt, anchor="w").pack(side="left", padx=(1, 1))
@@ -9205,7 +9495,7 @@ cmb_filtros.pack(side="left", padx=(0, 0), pady=(1, 1), fill="x")
 cmb_filtros.bind("<<ComboboxSelected>>", _al_cambiar_filtro)
 
 btn_apfiltro = tk.Button(frm_ftr, text=" 🚀", width=4, font=fnt, command=aplicar, state="normal")
-btn_apfiltro.pack(padx=(0, 0), pady=(1, 1), side="right")
+btn_apfiltro.pack(padx=(1, 0), pady=(1, 1), side="right")
 
 frm_wina = tk.Frame(frm_file, width=10)
 frm_wina.pack(side="top", padx=(0, 0), fill="x")
@@ -9297,36 +9587,29 @@ def _crear_filas_gauss():
 
         gauss_filas.append((va, vmu, vsig))
 
-
-
-
 # ================================================================================================================================================ botones ajuste ⚙️
-
-
 
 cmb_ajuste = ttk.Combobox(frm_adj, values=tipos_ajuste, state="readonly", width=10, font=fnt)
 cmb_ajuste.set(" Ajuste ")
 cmb_ajuste.pack(side="left", padx=(1,0), fill="x")
 
-btn_ajustar = tk.Button(frm_adj, text=" 🚀 ", width=4, anchor="e", font=fnt, command=ajustar_curva)
+btn_ajustar = tk.Button(frm_adj, text=" 🚀", width=4, anchor="e", font=fnt, command=ajustar_curva)
 btn_ajustar.pack(side="right", padx=(1,0), pady=(1,1))
 
 # ── Combo de regresión (oculto por defecto; aparece al elegir "Lineal") ──
-frm_reg_extra = tk.Frame(frm_fit, width=10)
+frm_reg_extra = tk.Frame(frm_fit, width=16)
 # ⚠️ NO se empaca aquí; se muestra/oculta dinámicamente.
 
 # ── Fila 1: combo + botón 🚀 ──
 frm_reg_fila1 = tk.Frame(frm_reg_extra)
-frm_reg_fila1.pack(side="top", fill="x")
+frm_reg_fila1.pack(side="top", padx=(0,0), fill="x")
 
-cmb_reg = ttk.Combobox(frm_reg_fila1, values=tipos_regresion,
-                       state="readonly", width=10, font=fnt)
-cmb_reg.set(" Método ")
-cmb_reg.pack(side="left", padx=(1,1))
+cmb_reg = ttk.Combobox(frm_reg_fila1, values=tipos_regresion, state="readonly", width=10, font=fnt)
+cmb_reg.set(" Método")
+cmb_reg.pack(side="left", padx=(0,0), fill="x")
 
-btn_reg = tk.Button(frm_reg_fila1, text=" 🚀 ", width=3, anchor="e",
-                    font=fnt, command=aplicar_regresion)
-btn_reg.pack(side="right", padx=(1,1), pady=(1,1))
+btn_reg = tk.Button(frm_reg_fila1, text=" 🚀 ", width=4, anchor="e", font=fnt, command=aplicar_regresion)
+btn_reg.pack(side="right", padx=(1,0), pady=(1,1))
 
 # ── Fila 2: opciones dinámicas (G, α, ρ, ε, Umbral, Dir, τ, Nudos, G.Spl, Kernel, C, ...) ──
 frm_reg_opts = tk.Frame(frm_reg_extra)
@@ -9364,7 +9647,9 @@ alpha_gpr_var = tk.DoubleVar(value=1e-10)
 hidden_layers_mlpreg_var = tk.StringVar(value="20,10")
 activation_mlpreg_var = tk.StringVar(value="relu")
 alpha_mlpreg_var = tk.DoubleVar(value=0.0001)
-
+n_estimators_xgb_var = tk.IntVar(value=100)
+lr_xgb_var = tk.DoubleVar(value=0.1)
+depth_xgb_var = tk.IntVar(value=6)
 
 
 
@@ -9570,7 +9855,7 @@ ent_reg_mlp_layers.pack(side="left", padx=(0, 4))
 frm_reg_mlp_act = tk.Frame(frm_reg_opts)
 tk.Label(frm_reg_mlp_act, text="Activ:", font=fnt).pack(side="left", padx=(0, 1))
 cmb_reg_mlp_act = ttk.Combobox(frm_reg_mlp_act,
-                                values=["relu", "tanh", "logistic"],
+                                values=["relu", "tanh", "logistic", "identity"],
                                 state="readonly", width=8, font=fnt,
                                 textvariable=activation_mlpreg_var)
 cmb_reg_mlp_act.pack(side="left", padx=(0, 4))
@@ -9582,7 +9867,28 @@ ent_reg_mlp_alpha = tk.Entry(frm_reg_mlp_alpha, textvariable=alpha_mlpreg_var,
                               width=7, font=fnt, justify="right")
 ent_reg_mlp_alpha.pack(side="left", padx=(0, 4))
 
+# — Iteraciones (XGBoost regresión) —
+frm_reg_xgb_iter = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_xgb_iter, text="Iter:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_xgb_iter = tk.Spinbox(frm_reg_xgb_iter, from_=10, to=500, increment=10,
+                               width=4, font=fnt, justify="right",
+                               textvariable=n_estimators_xgb_var)
+spn_reg_xgb_iter.pack(side="left", padx=(0, 4))
 
+# — Learning rate (XGBoost regresión) —
+frm_reg_xgb_lr = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_xgb_lr, text="LR:", font=fnt).pack(side="left", padx=(0, 1))
+ent_reg_xgb_lr = tk.Entry(frm_reg_xgb_lr, textvariable=lr_xgb_var,
+                           width=5, font=fnt, justify="right")
+ent_reg_xgb_lr.pack(side="left", padx=(0, 4))
+
+# — Profundidad (XGBoost regresión) —
+frm_reg_xgb_depth = tk.Frame(frm_reg_opts)
+tk.Label(frm_reg_xgb_depth, text="Prof:", font=fnt).pack(side="left", padx=(0, 1))
+spn_reg_xgb_depth = tk.Spinbox(frm_reg_xgb_depth, from_=1, to=15, increment=1,
+                                width=3, font=fnt, justify="right",
+                                textvariable=depth_xgb_var)
+spn_reg_xgb_depth.pack(side="left", padx=(0, 4))
 
 
 
@@ -9609,7 +9915,7 @@ def _al_cambiar_reg(event=None):
     # ── 1. Contenedor general (UNA sola vez) ──
     if metodo in ("Ridge (L2)", "Lasso (L1)", "Elastic Net",
                   "Polinomial", "Splines", "GAM", "PLS", "Kernel Ridge",
-                  "GPR", "MLP", "Robusta (Huber)", "Robusta (RANSAC)",
+                  "GPR", "MLP", "XGBoost", "Robusta (Huber)", "Robusta (RANSAC)",
                   "SVR", "KNN", "Poisson", "Logística", "Stepwise", "Cuantiles"):
         frm_reg_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_reg_fila1)
     else:
@@ -9736,6 +10042,16 @@ def _al_cambiar_reg(event=None):
         frm_reg_mlp_act.pack_forget()
         frm_reg_mlp_alpha.pack_forget()
 
+    # Iter, LR, Prof (XGBoost regresión)
+    if metodo == "XGBoost":
+        frm_reg_xgb_iter.pack(side="left", padx=(0, 4))
+        frm_reg_xgb_lr.pack(side="left", padx=(0, 4))
+        frm_reg_xgb_depth.pack(side="left", padx=(0, 4))
+    else:
+        frm_reg_xgb_iter.pack_forget()
+        frm_reg_xgb_lr.pack_forget()
+        frm_reg_xgb_depth.pack_forget()
+        
     # ── 3. SIEMPRE AL FINAL: ocultar contenedor si quedó vacío ──
     tiene_hijos = any(w.winfo_manager() for w in frm_reg_opts.winfo_children())
     if not tiene_hijos:
@@ -9763,7 +10079,7 @@ cmb_clf.set(" Método ")
 cmb_clf.pack(side="left", padx=(1,1))
 
 btn_clf = tk.Button(frm_clf_fila1, text=" 🚀 ", width=4, anchor="e", font=fnt, command=aplicar_clasificacion)
-btn_clf.pack(side="right", padx=(1,1), pady=(1,1))
+btn_clf.pack(side="right", padx=(1,0), pady=(1,1))
 
 # Fila 2: opciones dinámicas (ocultas por defecto)
 frm_clf_opts = tk.Frame(frm_clf)
@@ -9866,7 +10182,7 @@ ent_clf_mlp_layers.pack(side="left", padx=(0, 4))
 frm_clf_mlp_act = tk.Frame(frm_clf_opts)
 tk.Label(frm_clf_mlp_act, text="Activ:", font=fnt).pack(side="left", padx=(0, 1))
 cmb_clf_mlp_act = ttk.Combobox(frm_clf_mlp_act,
-                                values=["relu", "tanh", "logistic"],
+                                values=["relu", "tanh", "logistic", "identity"],
                                 state="readonly", width=8, font=fnt,
                                 textvariable=activation_mlp_var)
 cmb_clf_mlp_act.pack(side="left", padx=(0, 4))
@@ -9901,12 +10217,28 @@ spn_clf_hgb_depth = tk.Spinbox(frm_clf_hgb_depth, from_=1, to=10, increment=1,
                                 textvariable=depth_hgb_var)
 spn_clf_hgb_depth.pack(side="left", padx=(0, 4))
 
+# — Iteraciones (XGBoost clasificación) —
+frm_clf_xgb_iter = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_xgb_iter, text="Iter:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_xgb_iter = tk.Spinbox(frm_clf_xgb_iter, from_=10, to=500, increment=10,
+                               width=4, font=fnt, justify="right",
+                               textvariable=n_estimators_xgb_var)
+spn_clf_xgb_iter.pack(side="left", padx=(0, 4))
 
+# — Learning rate (XGBoost clasificación) —
+frm_clf_xgb_lr = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_xgb_lr, text="LR:", font=fnt).pack(side="left", padx=(0, 1))
+ent_clf_xgb_lr = tk.Entry(frm_clf_xgb_lr, textvariable=lr_xgb_var,
+                           width=5, font=fnt, justify="right")
+ent_clf_xgb_lr.pack(side="left", padx=(0, 4))
 
-
-
-
-
+# — Profundidad (XGBoost clasificación) —
+frm_clf_xgb_depth = tk.Frame(frm_clf_opts)
+tk.Label(frm_clf_xgb_depth, text="Prof:", font=fnt).pack(side="left", padx=(0, 1))
+spn_clf_xgb_depth = tk.Spinbox(frm_clf_xgb_depth, from_=1, to=15, increment=1,
+                                width=3, font=fnt, justify="right",
+                                textvariable=depth_xgb_var)
+spn_clf_xgb_depth.pack(side="left", padx=(0, 4))
 
 def _al_cambiar_clf(event=None):
     """Muestra las opciones según el clasificador elegido."""
@@ -9914,7 +10246,7 @@ def _al_cambiar_clf(event=None):
 
     # Contenedor general
     if metodo in ("KNN", "Naive Bayes", "Decision Tree", "Random Forest",
-                  "SVM", "LDA", "QDA",  "Gradient Boosting", "HistGradientBoosting", "MLP"):
+                  "SVM", "LDA", "QDA",  "Gradient Boosting", "HistGradientBoosting", "MLP", "XGBoost"):
         frm_clf_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_clf_fila1)
     else:
         frm_clf_opts.pack_forget()
@@ -9969,10 +10301,20 @@ def _al_cambiar_clf(event=None):
         frm_clf_hgb_lr.pack_forget()
         frm_clf_hgb_depth.pack_forget()
 
+     # Iter, LR, Prof (XGBoost clasificación)
+    if metodo == "XGBoost":
+        frm_clf_xgb_iter.pack(side="left", padx=(0, 4))
+        frm_clf_xgb_lr.pack(side="left", padx=(0, 4))
+        frm_clf_xgb_depth.pack(side="left", padx=(0, 4))
+    else:
+        frm_clf_xgb_iter.pack_forget()
+        frm_clf_xgb_lr.pack_forget()
+        frm_clf_xgb_depth.pack_forget()
+        
     # CV 5-fold (común a todos los clasificadores)
     if metodo in ("KNN", "Naive Bayes", "Decision Tree", "Random Forest",
                   "SVM", "LDA", "QDA", "Gradient Boosting",
-                  "HistGradientBoosting", "MLP"):
+                  "HistGradientBoosting", "MLP", "XGBoost"):
         frm_clf_cv.pack(side="left", padx=(0, 4))
     else:
         frm_clf_cv.pack_forget()
@@ -9982,45 +10324,91 @@ def _al_cambiar_clf(event=None):
     if not tiene_hijos:
         frm_clf_opts.pack_forget()
 
+# ================================================================================================================================================ botones generar 
+ 
+def cmd_genfncc():
+    global generando, frm, frq, amp
+    if ser is None or not ser.is_open:
+        messagebox.showwarning("Aviso", "Conecta ESP32.")
+        return
+    if cmb_gen.get() == "Contínua":
+        prt = spn_gen_puerto.get()
+        amp = spn_gen_int.get()
+        sndcmd(f"VOLDAC:{prt},{amp}")
+    else:
+        try:
+            frq = float(spn_gen_freq.get())
+            frm = str(cmb_gen.get())
+            if frq < 0 or frq > 312:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror( "Aviso", " Frecuencia =[0,312] ")
+            generando = False
+            return
+        print(f"GENFNC:{frm},{frq}")
+        sndcmd(f"GENFNC:{frm},{frq}")
+        if frq == 0:
+            cmb_gen.set(" Señal")
 
+freq_gen_var = tk.IntVar(value=1)
+int_gen_var = tk.IntVar(value=0)
+puerto_gen_var = tk.IntVar(value=25)
 
+frm_gen_fila1 = tk.Frame(frm_gen)
+frm_gen_fila1.pack(side="top", fill="x")
 
+tipos_senal = [" Señal", "Seno", "Cuadrada", "Sierra", "Contínua"]
+cmb_gen = ttk.Combobox(frm_gen_fila1, values=tipos_senal, state="readonly", width=10, font=fnt)
+cmb_gen.set(" Señal")
+cmb_gen.pack(side="left", padx=(1, 1))
 
+btn_gen_aplicar = tk.Button(frm_gen_fila1, text=" 🚀", width=4, font=fnt, command=cmd_genfncc)
+btn_gen_aplicar.pack(side="right", padx=(1, 1), pady=(1, 1))
 
+frm_gen_opts = tk.Frame(frm_gen)
+frm_gen_freq = tk.Frame(frm_gen_opts)
+tk.Label(frm_gen_freq, text="F:", font=fnt).pack(side="left", padx=(0, 1))
+spn_gen_freq = tk.Spinbox(frm_gen_freq, from_=0, to=312, increment=1, width=4, font=fnt, justify="right", textvariable=freq_gen_var)
+spn_gen_freq.pack(side="left", padx=(0, 4))
 
+# — Intensidad (todas las señales) —
+frm_gen_int = tk.Frame(frm_gen_opts)
+tk.Label(frm_gen_int, text="I:", font=fnt).pack(side="left", padx=(0, 1))
+spn_gen_int = tk.Spinbox(frm_gen_int, from_=0, to=255, increment=1, width=4, font=fnt, justify="right", textvariable=int_gen_var)
+spn_gen_int.pack(side="left", padx=(0, 4))
 
+# — Puerto DAC (sólo para Continua) —
+frm_gen_puerto = tk.Frame(frm_gen_opts)
+tk.Label(frm_gen_puerto, text="DAC:", font=fnt).pack(side="left", padx=(0, 1))
+spn_gen_puerto = tk.Spinbox(frm_gen_puerto, values=[25, 26], increment=1, width=4, font=fnt, justify="right", textvariable=puerto_gen_var)
+spn_gen_puerto.pack(side="left", padx=(0, 4))
 
+def _al_cambiar_gen(event=None):
+    senal = cmb_gen.get().strip()
+    if senal in ("Seno", "Cuadrada", "Sierra", "Triangular", "Contínua"):
+        frm_gen_opts.pack(side="top", fill="x", pady=(2, 0), after=frm_gen_fila1)
+    else:
+        frm_gen_opts.pack_forget()
 
+    if senal in ("Seno", "Cuadrada", "Sierra", "Triangular"):
+        frm_gen_freq.pack(side="left", padx=(0, 4))
+    else:
+        frm_gen_freq.pack_forget()
+
+    if senal in ("Contínua"):
+        frm_gen_int.pack(side="left", padx=(0, 4))
+    else:
+        frm_gen_int.pack_forget()
+
+    # Puerto DAC (todas las señales, no sólo Continua)
+    if senal in ("Seno", "Cuadrada", "Sierra", "Triangular", "Contínua"):
+        frm_gen_puerto.pack(side="left", padx=(0, 4))
+    else:
+        frm_gen_puerto.pack_forget()
+
+cmb_gen.bind("<<ComboboxSelected>>", _al_cambiar_gen)
 
 # ================================================================================================================================================ botones limpiar 🧹
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 frm_cln = tk.Frame(frm_clean, width=16)
 frm_cln.pack(side="top", fill="x")
@@ -10031,6 +10419,8 @@ btn_eliminar.pack(fill="x", padx=(0,0), pady=(4, 4))
 mnu_eliminar = tk.Menu(btn_eliminar, tearoff=0)
 btn_eliminar.config(menu=mnu_eliminar)
 
+
+mnu_eliminar.add_command(label="Borrar cálculo", command=cmd_quitar_calculo)
 mnu_eliminar.add_command(label="Borrar test", command=cmd_quitar_test)
 mnu_eliminar.add_command(label="Borrar filtro", command=cmd_quitar_ultimo_suavizado)
 mnu_eliminar.add_command(label="Borrar ajuste", command=cmd_quitar_ajuste)
@@ -10111,13 +10501,9 @@ ent_ymax = tk.Entry(frame_limites, width=8, font=("Arial", 9))
 ent_ymax.pack(side="left", padx=1)
 
 # Botones
-tk.Button(frame_limites, text=" 🚀 ", command=_aplicar_limites,
-          bg="#3498db", fg="white", font=("Arial", 10, "bold"),
-          padx=8).pack(side="left", padx=(2, 2))
+tk.Button(frame_limites, text=" 🚀", command=_aplicar_limites, bg="#3498db", fg="white", font=("Arial", 10, "bold"), padx=8).pack(side="left", padx=(2, 0))
 
-tk.Button(frame_limites, text=" 🚗 ", command=_autoscale_ejes,
-          bg="#95a5a6", fg="white", font=("Arial", 10, "bold"),
-          padx=8).pack(side="left", padx=2)
+tk.Button(frame_limites, text=" 🚗 ", command=_autoscale_ejes, bg="#95a5a6", fg="white", font=("Arial", 10, "bold"), padx=8).pack(side="left", padx=(2,0))
 
 #tk.Checkbutton(frame_limites, text="🔒",
 #               variable=fijar_ejes_var, bg="#333333", fg="white",
