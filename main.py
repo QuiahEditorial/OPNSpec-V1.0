@@ -246,6 +246,7 @@ def procesar_comando(cmd):
             enviar("# ERROR: Valor inválido '{}'".format(param))
 
     elif verbo == "VOLDAC":
+        apagar_dac()
         try:
             pin_str, pw_str = param.split(",", 1)
             pda = int(pin_str.strip())
@@ -276,8 +277,8 @@ def procesar_comando(cmd):
                 forma = tipo_onda
                 freq  = float(param)
 
-            if forma not in ("SENO", "CUADRADA", "TRIANGULAR", "SIERRA"):
-                enviar("# ERROR: Onda inválida (Seno, Cuadrada, Triangular, Sierra)")
+            if forma not in ("SENO", "CUADRADA", "TRIANGULAR", "SIERRA", "Contínua"):
+                enviar("# ERROR: Onda inválida (Seno, Cuadrada, Triangular, Sierra, Contínua)")
                 return
 
             if freq == 0:
